@@ -1,14 +1,44 @@
 {
   "schema_version": 1,
-  "id": "zzz-input-system-arm64-v3",
+  "id": "zzz-input-system-arm64-v4",
   "bundle_id": "com.HoYoverse.Nap",
   "functions": {
     "InputSelector": {
-      "module": "Logic.dll",
-      "namespace": "",
-      "class": "GBEGJINGNNG",
-      "method": "DKFFCPNANHN",
-      "parameters": 0
+      "pattern": "00000094e00300aa00004091000040f9000040390000003400000034fd7b41a9f44fc2a80000001400000034fd7b41a9f44fc2a800000014",
+      "mask": "000000fce0ffffff0000c0ff1f00c0ffe003c0ff000000ff000000ffffffffffffffffff000000fc000000ffffffffffffffffff000000fc",
+      "function_start": true,
+      "same_target": [
+        0,
+        36
+      ],
+      "distinct_targets": [
+        36,
+        52
+      ],
+      "target_verify": [
+        {
+          "at": 36,
+          "pattern": "0800009008010091080140f909014091280140f9080000b4000140f9000000b4",
+          "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff1f0000ffe003c0ff000000ff"
+        },
+        {
+          "at": 52,
+          "pattern": "0800009008010091080140f909014091280140f9080000b4000140f9000000b4",
+          "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff1f0000ffe003c0ff000000ff"
+        }
+      ]
+    },
+    "InputSelectorHelper1": {
+      "from_function": "InputSelector",
+      "pattern": "00000094e00300aa00004091000040f9000040390000003400000034fd7b41a9f44fc2a80000001400000034fd7b41a9f44fc2a800000014",
+      "mask": "000000fce0ffffff0000c0ff1f00c0ffe003c0ff000000ff000000ffffffffffffffffff000000fc000000ffffffffffffffffff000000fc",
+      "call_at": 36
+    },
+    "InputSelectorHelper2": {
+      "from_function": "InputSelector",
+      "pattern": "00000094e00300aa00004091000040f9000040390000003400000034fd7b41a9f44fc2a80000001400000034fd7b41a9f44fc2a800000014",
+      "mask": "000000fce0ffffff0000c0ff1f00c0ffe003c0ff000000ff000000ffffffffffffffffff000000fc000000ffffffffffffffffff000000fc",
+      "call_at": 52
     },
     "AddDevice": {
       "module": "Unity.InputSystem.dll",
@@ -163,7 +193,7 @@
       "test_only": true,
       "registration_anchor": {
         "pattern": "0900805200696938fd7b42a9f44f41a9f657c3a8c0035fd6",
-        "mask": "1f00e0ffffffffffffffffffffffffffffffffffffffffff",
+        "mask": "1f00e0ff1ffcffffffffffffffffffffffffffffffffffff",
         "search": true
       }
     },
@@ -281,11 +311,9 @@
       }
     },
     "SettingsCategoryFilter": {
-      "module": "Logic.dll",
-      "namespace": "",
-      "class": "CHODNEDHGJE",
-      "method": "ABNLJBEDBOM",
-      "parameters": 2
+      "pattern": "1f0c00710c000054000800511f080071020000541f20007101000054000000141f10007100000054",
+      "mask": "1ffcffff1f0000ff00fcffff1ffcffff1f0000ff1ffcffff1f0000ff000000fc1ffcffff1f0000ff",
+      "function_start": true
     }
   },
   "extract": {
@@ -306,19 +334,35 @@
       "alignment": 8
     },
     "ManagerStatics": {
-      "pattern": "0800009008010091080140f909014091360140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
+      "pattern": "0800009008010091080140f909014091200140f9",
+      "mask": "1f00009fff03c0ffff03c0ffff03c0ffe003c0ff",
       "function": "AddDevice",
       "kind": "adrp-add",
       "offset": 0,
       "alignment": 8
     },
+    "SelectorStatics1": {
+      "pattern": "0800009008010091080140f909014091280140f9",
+      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
+      "function": "InputSelectorHelper1",
+      "kind": "adrp-add",
+      "offset": 0,
+      "alignment": 8
+    },
+    "SelectorStatics2": {
+      "pattern": "0800009008010091080140f909014091280140f9",
+      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
+      "function": "InputSelectorHelper2",
+      "kind": "adrp-add",
+      "offset": 0,
+      "alignment": 8
+    },
     "StaticMouse": {
-      "pattern": "09014091200140f9c0035fd6",
-      "mask": "ff03c0ffff03c0ffffffffff",
+      "pattern": "0800009008010091080140f909014091200140f9",
+      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
       "function": "MouseCurrent",
       "kind": "add-load",
-      "offset": 0,
+      "offset": 12,
       "minimum": 8,
       "maximum": 16777216,
       "alignment": 8
@@ -334,11 +378,11 @@
       "alignment": 8
     },
     "StaticInputManager": {
-      "pattern": "09014091360140f9",
-      "mask": "ff03c0ffff03c0ff",
+      "pattern": "0800009008010091080140f909014091200140f9",
+      "mask": "1f00009fff03c0ffff03c0ffff03c0ffe003c0ff",
       "function": "AddDevice",
       "kind": "add-load",
-      "offset": 0,
+      "offset": 12,
       "minimum": 8,
       "maximum": 16777216,
       "alignment": 8
@@ -410,6 +454,14 @@
     [
       "MouseStatics",
       "ManagerStatics"
+    ],
+    [
+      "MouseStatics",
+      "SelectorStatics1"
+    ],
+    [
+      "MouseStatics",
+      "SelectorStatics2"
     ]
   ],
   "addresses": {
@@ -462,16 +514,16 @@
     },
     "app-mobile-graphics-settings": {
       "pattern": "0900805200696938fd7b42a9f44f41a9f657c3a8c0035fd6",
-      "mask": "1f00e0ffffffffffffffffffffffffffffffffffffffffff",
+      "mask": "1f00e0ff1ffcffffffffffffffffffffffffffffffffffff",
       "function": "AppMobile",
       "offset": 4,
       "expected": "00696938",
       "replacement": "20008052",
-      "expected_mask": "ffffffff"
+      "expected_mask": "1ffcffff"
     },
     "app-pc-platform-path": {
-      "pattern": "0800009008010091090080520000001408008052806a68f80800403908000034",
-      "mask": "1f00009fff03c0ff1f00e0ff000000fc1f00e0ffffffffffff03c0ff1f0000ff",
+      "pattern": "0800009008010091090080520000001408008052006868f80800403908000034",
+      "mask": "1f00009fff03c0ff1f00e0ff000000fc1f00e0ff00fcffffff03c0ff1f0000ff",
       "function": "AppPC",
       "offset": 8,
       "expected": "29db86520f000014",
@@ -482,8 +534,8 @@
       }
     },
     "keyboard-settings-category": {
-      "pattern": "020000547f22007101000054000000149f12007100000054",
-      "mask": "1f0000ffffffffff1f0000ff000000fcffffffff1f0000ff",
+      "pattern": "020000541f20007101000054000000141f10007100000054",
+      "mask": "1f0000ff1ffcffff1f0000ff000000fc1ffcffff1f0000ff",
       "function": "SettingsCategoryFilter",
       "offset": 8,
       "expected": "81010054",

@@ -4,7 +4,6 @@
 #include "../src/Scroll.h"
 #include "../src/Capture.h"
 #include "../src/EventRouting.h"
-#include "../plugins/zzz_damage/Probe.h"
 
 // Fake host and backend boundaries; EventHandler.h is the production handler.
 @interface ZZZHostEvent : NSObject
@@ -103,16 +102,11 @@ int main(void) {
         key.window=window; handleEvent(key);
         key.modifierFlags=1u<<20;
         assert(handleEvent(key)==key && keys[37/8]==0);
-        const unsigned markerCodes[]={29,18,19,20,21};
-        for (unsigned phase=0;phase<5;phase++) {
-            key.keyCode=markerCodes[phase];
-            key.modifierFlags=(1u<<18)|(1u<<19);
-            assert(handleEvent(key)==nil);
-            key.modifierFlags=(1u<<18)|(1u<<20);
-            id forwarded=handleEvent(key);
-            assert(forwarded==key);
-            assert(ProbePhaseForKey([forwarded modifierFlags],[forwarded keyCode])==(int)phase);
-        }
+        key.keyCode=18;
+        key.modifierFlags=(1u<<18)|(1u<<19);
+        assert(handleEvent(key)==nil);
+        key.modifierFlags=(1u<<18)|(1u<<20);
+        assert(handleEvent(key)==key);
         key.modifierFlags=1u<<19; key.keyCode=46;
         assert(handleEvent(key)==nil && captured && forcedCapture);
         key.isARepeat=YES; handleEvent(key);

@@ -100,6 +100,9 @@ disassembly bounded to relevant address ranges.
   The category-filter correction restores keyboard binding labels and controls;
   changed-binding persistence still needs verification. The automatic resolver reproduces both
   reviewed 3.3.1 profiles; future versions are not automatically runtime validated.
+- ZZZ 3.4.0 is the default Unity Input System profile. The resolver reconstructs
+  both variants from the shuffled metadata layout and native selector signatures.
+  Gameplay input and in-game keybinding checks are pending.
 - HSR 4.6.0 uses the legacy Unity/InControl backend. Keyboard movement, mouse
   capture/look, camera zoom, menu cursor visibility and menu scrolling have been
   validated. Broader button coverage and the PC/settings profile remain

@@ -1,4 +1,46 @@
-# Zenless Zone Zero 3.3.0
+# Zenless Zone Zero
+
+## ZZZ 3.4.0
+
+Both profiles target bundle version 3.4.0 (build 6) with original framework
+SHA-256 `94d129d49660082439700af75325ec325074bafb90b945afb5b640e327fe36c2`.
+
+| Function | Preferred VM address | Patch file offset | Behavior |
+| --- | --- | --- | --- |
+| Input selector | `0x10f7dcd0` | `0x10f7dcd0` | Return PC input-layout enum 2. |
+| Settings category filter | `0x1089cdec` | `0x1089ce6c` | Retain keyboard binding category 8 on mobile settings paths. |
+| `AppUtils.GetApplicationPlatform` | `0xf65244` | `0xf652dc` | Return app-platform enum 3. |
+| `AppUtils.IsMobilePlatform` | `0xf653fc` | `0xf65498` | Return true for app-level mobile settings gates. |
+| `AppUtils.IsPCPlatform` | `0xf65bf0` | `0xf65c88` | Return true for app-level PC behavior. |
+
+The experimental `zzz-test` profile adds the three AppUtils edits to the
+regular profile. The PC predicate's app branch uses `ldr x0, [x21, x8]`.
+Its patched branch reaches the verified epilogue. The selector's helpers
+at `0x10f7dbc8` and `0x10f7dac0` both reference the static pointer slot at
+`0x1cd505f8`, which also matches the device getters.
+
+| Field | 3.4.0 offset |
+| --- | --- |
+| StaticInputManager | `0x2c250` |
+| StaticKeyboard | `0x2c6a0` |
+| StaticMouse | `0x2c8a8` |
+| DeviceID | `0x148` |
+| StateBlock | `0x78` |
+| MousePosition | `0x170` |
+| MouseDelta | `0x158` |
+| MouseScroll | `0x188` |
+
+The field offsets come from verified native getters. The FastMouse setup
+uses a 49-byte mouse state, matching `mouse_state_bytes` in both profiles.
+`NewString` at `0x13fd577c` receives a UTF-8 pointer and byte length.
+The bridge enables the game's mouse processor through the boolean setter at
+`0xb2ded88` after creating the Mouse. See the profiles for the full address
+map and the [porting guide](../porting.md#shared-backend-contract) for the
+bridge calling conventions.
+
+The original hash, all patch bytes and both bridge layouts have been checked.
+The regular profile launched and initialized the bridge devices. Gameplay input
+and in-game keybindings still require validation.
 
 ## ZZZ 3.3.1
 

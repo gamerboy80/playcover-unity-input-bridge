@@ -11,9 +11,11 @@ experimental platform/settings variants.
 1. Verify the bundle ID, executable, thin ARM64 image, encryption status, Mach-O
    segments and function boundaries. Read an installed patch's verified original
    backup when resolving an already patched build.
-2. Locate the metadata string, type and method tables through multiple sentinel
-   records. The resolver recognizes the examined record layout without using
-   fixed table addresses or trusting encrypted header offsets.
+2. Locate the metadata string pool using the mscorlib name sequence. Infer type
+   and method strides and columns from token sequences, `<Module>` and `Locale`
+   type records, and `.ctor` and `GetText` method records. Check module namespaces
+   across assemblies to reject columns from adjacent rows. The parameter count
+   uses a single byte, independent of the tag byte in the 3.4.0 layout.
 3. Resolve methods by namespace, class, name and parameter count. Locate the
    corresponding native module registration. Verify candidate pointer tables
    with independent registration anchors and check that all required tokens
@@ -59,6 +61,15 @@ checks writable storage, and verifies that the wrapper branches to the same
 register that received the function pointer. The pointer address can change.
 Existing contracts with entry `pattern` and `mask` remain supported.
 
+ZZZ locates the obfuscated `InputSelector` and `SettingsCategoryFilter` through
+masked instruction sequences contained in Mach-O function boundaries. The
+selector requires its initial call and first tail branch to reach the same
+helper and its other tail branch to reach a distinct helper. Both helpers
+must match the expected static-storage load and dereference sequence. The
+resolver follows the verified branches and requires both helpers to reference
+the same static storage as the input-device getters. The category filter
+must also contain the verified category-8 edit.
+
 Field extraction and byte patches run against the resolved functions. Their
 local instruction checks, range checks, alignment checks and call destination
 checks still apply. Metadata identity alone cannot establish field offsets or
@@ -69,29 +80,28 @@ extractions and patch sites. A failed stage prevents saving a generated profile.
 
 ## Limits
 
-The first contract recognizes ZZZ's examined metadata record layout and input
-backend. Obfuscated selector names, metadata layout, instruction shapes and the
-input ABI can change. The resolver stops when it cannot prove a match. It does
-not select the nearest match or reuse old offsets.
+The ZZZ contract covers the examined metadata record layouts and input backend.
+Layout discovery requires the expected sentinel records and a unique set of
+compatible columns. The resolver stops when it cannot prove a match.
 
 Keyboard state format, extended Mouse payload size and native calling conventions
 remain backend contracts. Runtime device validation disables the bridge on an
 unexpected Mouse format or size. Static resolution does not prove gameplay or
 menu behavior. A generated profile records `runtime_validated: false`.
 
-New metadata formats, renamed obfuscated selectors or a different backend require
+New metadata encodings, changed native selector code or a different backend require
 research and a contract update. Endfield still uses reviewed exact-build
 profiles. Automatic detection is not a promise that arbitrary updates or games
 will work.
 
 ## Validation
 
-Synthetic tests cover relocated methods, changed field offsets, missing methods,
-wrong native code, duplicate metadata tables, ambiguous scans, ARM64 register
-chains and VM/file mappings. The optional local fixture test reconstructs both
-reviewed ZZZ 3.3.1 profiles and compares every address, field, edit and framework
-hash. Set `ZZZ_ORIGINAL_FRAMEWORK` and `ZZZ_METADATA` to run it with local game
-files. These files must never be committed.
+Synthetic tests cover shuffled metadata columns, duplicate tables, relocated
+methods and field offsets, ARM64 register chains and branch targets, ambiguous
+scans and VM/file mappings. Optional fixture tests reconstruct both variants
+of each reviewed ZZZ build and compare every bridge address, field, byte edit
+and framework hash. Set `ZZZ_ORIGINAL_FRAMEWORK` and `ZZZ_METADATA` for 3.3.1,
+or `ZZZ_34_APP` to the unpatched 3.4.0 app bundle. These files must never be committed.
 
 ## HSR contract
 

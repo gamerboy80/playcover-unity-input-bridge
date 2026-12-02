@@ -37,26 +37,32 @@ def fixture_image(field=0x154):
     return data
 
 
-def fixture_metadata():
+def fixture_metadata(shuffled=False):
     data = bytearray(65536)
     pool = bytearray(b'mscorlib\0\0mscorlib.dll\0<Module>\0Locale\0.ctor\0msg\0GetText\0fmt\0args\0')
     def string(value):
         index = len(pool)
         pool.extend(value.encode() + b'\0')
         return index
-    foo, bar = string('Foo'), string('Bar')
+    foo, bar, other = string('Foo'), string('Bar'), string('Other')
+    columns = (16, 4, 28, 12) if shuffled else (4, 8, 20, 40)
     for index in range(105):
-        row = [0] * 20
-        row[1] = 0 if index == 1 else 3 if index == 2 else 0xffffffff
-        row[2] = 9
-        row[5] = 0x02000001 + index
-        row[10] = 23 if index == 0 else 32 if index == 1 else string('Class' + str(index))
-        struct.pack_into('<20I', data, 0x2000 + index * 80, *row)
+        first = {1: 0, 2: 3}.get(index, 0xffffffff)
+        namespace = other if shuffled and index == 101 else 9
+        token = 0x02000001 + (index - 100 if shuffled and index >= 100 else index)
+        name = 23 if token == 0x02000001 else 32 if index == 1 else string(f'Class{index}')
+        pos = 0x2000 + index * 80
+        for column, value in zip(columns, (first, namespace, token, name)):
+            struct.pack_into('<I', data, pos + column, value)
     data[0x1000:0x1000 + len(pool)] = pool
     for index, (declaring, name, parameters) in enumerate([(1, 39, 0), (1, 49, 1), (1, 49, 2), (2, foo, 0), (2, bar, 0)]):
         pos = 0x5000 + index * 30
-        struct.pack_into('<II', data, pos, declaring, name)
-        struct.pack_into('<HI', data, pos + 20, parameters, 0x06000001 + index)
+        token = 0x06000001 + index
+        if shuffled:
+            struct.pack_into('<I8xII8xBB', data, pos, declaring, name, token, parameters, int(name == 39))
+        else:
+            struct.pack_into('<II', data, pos, declaring, name)
+            struct.pack_into('<HI', data, pos + 20, parameters, token)
     return data
 
 
@@ -94,6 +100,66 @@ class SignatureTests(unittest.TestCase):
         data[0x6000:0x6000 + 90] = data[0x5000:0x5000 + 90]
         with self.assertRaisesRegex(RuntimeError, 'method records.*found 2'):
             Metadata(data)
+
+    def test_shuffled_metadata_disambiguates_namespaces_and_reads_byte_parameter_counts(self):
+        data = fixture_metadata(shuffled=True)
+        metadata = Metadata(data)
+        self.assertEqual([index for index, _ in metadata.classes['', '<Module>']], [0, 100])
+        self.assertIn(('Other', 'Class101'), metadata.classes)
+        ctor = {'namespace': '', 'class': 'Locale', 'method': '.ctor', 'parameters': 0}
+        self.assertEqual(metadata.method(ctor), 1)
+        self.assertEqual(metadata.method(dict(ctor, method='GetText', parameters=2)), 3)
+        self.assertEqual(resolve_functions(Image(fixture_image()), metadata, self.rules()),
+                         {'Foo': 0x10000220, 'Bar': 0x10000240})
+        data[0x8000:0x8000 + 105 * 80] = data[0x2000:0x2000 + 105 * 80]
+        with self.assertRaisesRegex(RuntimeError, 'IL2CPP type records.*found 2'):
+            Metadata(data)
+
+    def test_native_branch_constraints_resolve_containing_function_and_helper(self):
+        data = fixture_image()
+        struct.pack_into('<2I', data, 0x200, 0x52800040, 0xd65f03c0)
+
+        def selector(pos, called=0x220, first=0x220, second=0x200):
+            struct.pack_into('<4I', data, pos,
+                             0x94000000 | ((called - pos) // 4 & 0x3ffffff),
+                             0x14000000 | ((first - pos - 4) // 4 & 0x3ffffff),
+                             0x14000000 | ((second - pos - 8) // 4 & 0x3ffffff),
+                             0xd65f03c0)
+
+        selector(0x244)
+        selector(0x284, called=0x200)
+        pattern = '000000940000001400000014c0035fd6'
+        mask = '000000fc000000fc000000fcffffffff'
+        rules = {
+            'Helper': dict(from_function='Selector', pattern=pattern, mask=mask, call_at=8),
+            'Selector': dict(pattern=pattern, mask=mask, function_start=True,
+                             same_target=[0, 4], distinct_targets=[4, 8],
+                             target_verify=[dict(at=8, pattern='40008052c0035fd6')]),
+        }
+        self.assertEqual(resolve_functions(Image(data), None, rules),
+                         {'Selector': 0x10000240, 'Helper': 0x10000200})
+
+        for changes in (dict(called=0x200), dict(second=0x220), dict(second=0x280)):
+            with self.subTest(changes=changes):
+                selector(0x244, **changes)
+                with self.assertRaisesRegex(RuntimeError, 'Selector: expected one verified match, found 0'):
+                    resolve_functions(Image(data), None, rules)
+
+        selector(0x244)
+        rules['Helper']['call_at'] = 12
+        with self.assertRaisesRegex(RuntimeError, 'Helper: expected direct branch target'):
+            resolve_functions(Image(data), None, rules)
+        rules['Helper']['call_at'] = 8
+        selector(0x284)
+        with self.assertRaisesRegex(RuntimeError, 'Selector: expected one verified match, found 2'):
+            resolve_functions(Image(data), None, rules)
+
+    def test_native_function_start_requires_pattern_to_fit_inside_function(self):
+        data = fixture_image()
+        struct.pack_into('<I', data, 0x23c, 0xd503201f)
+        rules = {'CrossesBoundary': dict(pattern=data[0x23c:0x244].hex(), function_start=True)}
+        with self.assertRaisesRegex(RuntimeError, 'CrossesBoundary: expected one verified match, found 0'):
+            resolve_functions(Image(data), None, rules)
 
     def test_reports_all_missing_native_function_signatures(self):
         absent = {'pattern': 'f0f0f0f0f0f0f0f0'}
@@ -226,10 +292,23 @@ class SignatureTests(unittest.TestCase):
     def test_local_binary_reconstructs_both_reviewed_profiles(self):
         binary = Path(os.environ['ZZZ_ORIGINAL_FRAMEWORK']).read_bytes()
         metadata = Path(os.environ['ZZZ_METADATA']).read_bytes()
+        self.assert_zzz_profiles(binary, metadata, '3.3.1',
+                                 ('com.HoYoverse.Nap-3.3.1', 'com.HoYoverse.Nap-3.3.1-platform-pc-settings-test'))
+
+    @unittest.skipUnless(os.environ.get('ZZZ_34_APP'), 'Optional local ZZZ 3.4.0 fixture')
+    def test_zzz_34_reconstructs_both_profiles(self):
+        app = Path(os.environ['ZZZ_34_APP'])
+        framework = app / load_profile('zzz')['framework_binary']
+        metadata = app / 'Data/Managed/Metadata/global-metadata.dat'
+        self.assert_zzz_profiles(framework.read_bytes(), metadata.read_bytes(), '3.4.0', ('zzz', 'zzz-test'))
+
+    def assert_zzz_profiles(self, binary, metadata, version, profiles):
         contract = json.loads((ROOT / 'signatures/com.HoYoverse.Nap.json').read_text())
-        for alias in ('zzz', 'zzz-test'):
-            expected = load_profile(alias)
-            result = resolve_profile(binary, metadata, expected, contract, '3.3.1')
-            self.assertEqual(result['bridge'], expected['bridge'])
-            self.assertEqual(result['patches'], expected['patches'])
-            self.assertEqual(result['original_sha256'], expected['original_sha256'])
+        for profile in profiles:
+            with self.subTest(profile=profile):
+                expected = load_profile(profile)
+                self.assertEqual(expected['version'], version)
+                result = resolve_profile(binary, metadata, expected, contract, version)
+                self.assertEqual(result['bridge'], expected['bridge'])
+                self.assertEqual(result['patches'], expected['patches'])
+                self.assertEqual(result['original_sha256'], expected['original_sha256'])

@@ -96,10 +96,18 @@ class Image:
         start, count, _ = self.sections['__TEXT', '__text']
         return address % 4 == 0 and start <= address < start + count
 
+    def function_of(self, address):
+        require(self.code(address), f'{address:#x} is outside executable code')
+        index = bisect.bisect_right(self.functions, address) - 1
+        return self.functions[index] if index >= 0 else None
+
     def body(self, address):
         require(self.code(address) and address in self.function_set, f'{address:#x} is not a function entry')
         index = bisect.bisect_right(self.functions, address)
-        end = self.functions[index] if index < len(self.functions) else address + 4096
+        start, count, _ = self.sections['__TEXT', '__text']
+        end = start + count
+        if index < len(self.functions):
+            end = min(end, self.functions[index])
         pos = self.file(address, end - address)
         return self.data[pos:pos + end - address]
 
@@ -110,30 +118,121 @@ class Metadata:
         self.data = data
         sentinel = b'mscorlib\0\0mscorlib.dll\0<Module>\0Locale\0.ctor\0'
         self.strings = unique(scan(data, sentinel, b'\xff' * len(sentinel), alignment=1), 'Metadata string pool')
-        # Name and token fields identify the type table without using header offsets.
-        candidates = []
-        for pos in scan(data, struct.pack('<I', 23), b'\xff' * 4):
-            start = pos - 40
-            if start >= 0 and start + 160 <= len(data):
-                if (struct.unpack_from('<I', data, start + 20)[0] == 0x02000001 and
-                    struct.unpack_from('<I', data, start + 100)[0] == 0x02000002 and
-                    struct.unpack_from('<I', data, start + 120)[0] == 32):
-                    candidates.append(start)
-        self.types = unique(candidates, 'IL2CPP type records')
-        ctor = struct.pack('<II', 1, 39)
-        candidates = []
-        for pos in scan(data, ctor, b'\xff' * 8):
-            if pos + 90 <= len(data) and data[pos + 30:pos + 38] == struct.pack('<II', 1, 49) and data[pos + 60:pos + 68] == struct.pack('<II', 1, 49):
-                candidates.append(pos)
-        self.methods = unique(candidates, 'IL2CPP method records')
+        empty_s = sentinel.index(b'\0\0') + 1
+        module_s = sentinel.index(b'<Module>\0')
+        locale_s = sentinel.index(b'Locale\0')
+        ctor_s = sentinel.index(b'.ctor\0')
+        gettext_pos = data.find(b'\0GetText\0', self.strings, self.strings + 256)
+        require(gettext_pos >= 0, 'Metadata string pool is missing GetText')
+        gettext_s = gettext_pos + 1 - self.strings
+
+        (self.type_tok0, self.type_stride, self.d_type_name,
+         self.d_type_ns, self.d_type_mstart) = self._detect_types(data, empty_s, module_s, locale_s)
+
+        (self.method_tok0, self.method_stride, self.d_meth_decl,
+         self.d_meth_name, self.d_meth_param, self.meth_lo, self.meth_hi) = self._detect_methods(data, ctor_s, gettext_s)
+
         self.classes = {}
-        for index in range(min(200000, (len(data) - self.types) // 80)):
-            row = struct.unpack_from('<20I', data, self.types + index * 80)
-            if row[5] >> 24 != 2:
+        max_col = max(0, self.d_type_name, self.d_type_ns, self.d_type_mstart)
+        for index in range(min(200000, (len(data) - self.type_tok0) // self.type_stride)):
+            base = self.type_tok0 + index * self.type_stride
+            if base + max_col + 4 > len(data):
                 break
-            name, namespace = self.text(row[10]), self.text(row[2])
-            self.classes.setdefault((namespace, name), []).append((index, row[1]))
+            if struct.unpack_from('<I', data, base)[0] >> 24 != 2:
+                break
+            name = self.text(struct.unpack_from('<I', data, base + self.d_type_name)[0])
+            namespace = self.text(struct.unpack_from('<I', data, base + self.d_type_ns)[0])
+            mstart = struct.unpack_from('<I', data, base + self.d_type_mstart)[0]
+            self.classes.setdefault((namespace, name), []).append((index, mstart))
         require(len(self.classes) > 100, 'Metadata type table is incomplete')
+
+    def _detect_types(self, data, empty_s, module_s, locale_s):
+        candidates = []
+        for tok0 in scan(data, struct.pack('<I', 0x02000001), b'\xff' * 4, alignment=4):
+            for stride in range(64, 129, 4):
+                if tok0 + 3 * stride + 4 > len(data):
+                    continue
+                if (struct.unpack_from('<I', data, tok0 + stride)[0] != 0x02000002 or
+                        struct.unpack_from('<I', data, tok0 + 2 * stride)[0] != 0x02000003):
+                    continue
+                offsets = [d for d in range(-(stride - 4), stride, 4)
+                           if 0 <= tok0 + d and tok0 + 2 * stride + d + 4 <= len(data)]
+                name_cols = [d for d in offsets
+                             if struct.unpack_from('<I', data, tok0 + d)[0] == module_s
+                             and struct.unpack_from('<I', data, tok0 + stride + d)[0] == locale_s]
+                mstart_cols = [d for d in offsets
+                               if struct.unpack_from('<I', data, tok0 + d)[0] == 0xffffffff
+                               and struct.unpack_from('<I', data, tok0 + stride + d)[0] == 0
+                               and 1 <= struct.unpack_from('<I', data, tok0 + 2 * stride + d)[0] <= 20]
+                ns_cols = [d for d in offsets
+                           if struct.unpack_from('<I', data, tok0 + d)[0] == empty_s
+                           and struct.unpack_from('<I', data, tok0 + stride + d)[0] == empty_s]
+                for d_name in name_cols:
+                    for d_mstart in mstart_cols:
+                        for d_ns in ns_cols:
+                            cols = (0, d_name, d_mstart, d_ns)
+                            if len(set(cols)) != 4 or max(cols) - min(cols) >= stride:
+                                continue
+                            if self._valid_type_table(data, tok0, stride, d_name, d_ns, max(cols), empty_s, module_s):
+                                candidates.append((tok0, stride, d_name, d_ns, d_mstart))
+        return unique(candidates, 'IL2CPP type records')
+
+    def _valid_type_table(self, data, tok0, stride, d_name, d_ns, max_col, empty_s, module_s):
+        for r in range(100):
+            base = tok0 + r * stride
+            if base + max_col + 4 > len(data) or struct.unpack_from('<I', data, base)[0] >> 24 != 2:
+                return False
+            try:
+                self.text(struct.unpack_from('<I', data, base + d_name)[0])
+                self.text(struct.unpack_from('<I', data, base + d_ns)[0])
+            except RuntimeError:
+                return False
+        # Another assembly can distinguish the namespace column from a neighboring row's.
+        for r in range(min(200000, (len(data) - tok0) // stride)):
+            base = tok0 + r * stride
+            if base + max_col + 4 > len(data):
+                break
+            tok = struct.unpack_from('<I', data, base)[0]
+            if tok >> 24 != 2:
+                break
+            if tok == 0x02000001 and struct.unpack_from('<I', data, base + d_name)[0] == module_s:
+                ns = struct.unpack_from('<I', data, base + d_ns)[0]
+                if ns != empty_s and ns != 0xffffffff:
+                    return False
+        return True
+
+    def _detect_methods(self, data, ctor_s, gettext_s):
+        candidates = []
+        for tok0 in scan(data, struct.pack('<I', 0x06000001), b'\xff' * 4, alignment=2):
+            for stride in range(24, 65, 2):
+                if tok0 + 3 * stride + 4 > len(data):
+                    continue
+                if (struct.unpack_from('<I', data, tok0 + stride)[0] != 0x06000002 or
+                        struct.unpack_from('<I', data, tok0 + 2 * stride)[0] != 0x06000003):
+                    continue
+                word_offsets = [d for d in range(-(stride - 4), stride - 3, 2)
+                                if 0 <= tok0 + d and tok0 + 2 * stride + d + 4 <= len(data)]
+                decl_cols = [d for d in word_offsets
+                             if all(struct.unpack_from('<I', data, tok0 + r * stride + d)[0] == 1 for r in range(3))]
+                name_cols = [d for d in word_offsets
+                             if (struct.unpack_from('<I', data, tok0 + d)[0] == ctor_s and
+                                 struct.unpack_from('<I', data, tok0 + stride + d)[0] == gettext_s and
+                                 struct.unpack_from('<I', data, tok0 + 2 * stride + d)[0] == gettext_s)]
+                param_cols = [d for d in range(-(stride - 1), stride)
+                              if 0 <= tok0 + d and tok0 + 2 * stride + d < len(data)
+                              and data[tok0 + d] == 0 and data[tok0 + stride + d] == 1 and data[tok0 + 2 * stride + d] == 2]
+                for d_decl in decl_cols:
+                    for d_name in name_cols:
+                        if abs(d_decl) < 4 or abs(d_name) < 4 or abs(d_decl - d_name) < 4:
+                            continue
+                        for d_param in param_cols:
+                            if any(a <= d_param < a + 4 for a in (0, d_decl, d_name)):
+                                continue
+                            lo = min(0, d_decl, d_name, d_param)
+                            hi = max(4, d_decl + 4, d_name + 4, d_param + 1)
+                            if hi - lo <= stride:
+                                candidates.append((tok0, stride, d_decl, d_name, d_param, lo, hi))
+        return unique(candidates, 'IL2CPP method records')
 
     def text(self, offset):
         if offset == 0xffffffff:
@@ -148,19 +247,21 @@ class Metadata:
             raise RuntimeError('Metadata names use an unsupported encoding') from error
 
     def method(self, spec):
+        require(0 <= spec['parameters'] < 256, 'Unsupported method parameter count')
         namespace, name = spec['namespace'], spec['class']
         results = []
         for index, first in self.classes.get((namespace, name), []):
             if first == 0xffffffff:
                 continue
             for j in range(first, first + 20000):
-                pos = self.methods + j * 30
-                require(pos + 30 <= len(self.data), 'Truncated method table')
-                declaring, string = struct.unpack_from('<II', self.data, pos)
-                if declaring != index:
+                base = self.method_tok0 + j * self.method_stride
+                require(base + self.meth_lo >= 0 and base + self.meth_hi <= len(self.data), 'Truncated method table')
+                decl = struct.unpack_from('<I', self.data, base + self.d_meth_decl)[0]
+                if decl != index:
                     break
-                if self.text(string) == spec['method'] and struct.unpack_from('<H', self.data, pos + 20)[0] == spec['parameters']:
-                    token = struct.unpack_from('<I', self.data, pos + 22)[0]
+                string = struct.unpack_from('<I', self.data, base + self.d_meth_name)[0]
+                if self.text(string) == spec['method'] and self.data[base + self.d_meth_param] == spec['parameters']:
+                    token = struct.unpack_from('<I', self.data, base)[0]
                     require(token >> 24 == 6, 'Invalid method token')
                     results.append(token & 0xffffff)
         return unique(results, f'{namespace}.{name}.{spec["method"]}')
@@ -292,8 +393,36 @@ def verify_function(image, address, rule):
                 'method found, but legacy entry signature changed')
 
 
+def _native_candidate_ok(image, body, address, site_offset, rule):
+    same = rule.get('same_target')
+    if same is not None:
+        require(len(same) >= 2, 'same_target requires at least two offsets')
+        targets = [branch_target(body, address, site_offset + at) for at in same]
+        if any(t is None or t not in image.function_set for t in targets) or len(set(targets)) != 1:
+            return False
+    distinct = rule.get('distinct_targets')
+    if distinct is not None:
+        targets = [branch_target(body, address, site_offset + at) for at in distinct]
+        if any(t is None or t not in image.function_set or t == address for t in targets) or len(set(targets)) != len(targets):
+            return False
+    for check in rule.get('target_verify', ()):
+        target = branch_target(body, address, site_offset + check['at'])
+        if target is None or target not in image.function_set:
+            return False
+        target_body = image.body(target)
+        pattern, mask = rule_bytes(check)
+        if check.get('search', True):
+            if len(list(scan(target_body, pattern, mask))) != 1:
+                return False
+        else:
+            offset = check.get('offset', 0)
+            if not matches(target_body[offset:offset + len(pattern)], pattern, mask):
+                return False
+    return True
+
+
 def resolve_functions(image, metadata, rules):
-    resolved, modules, errors = {}, {}, []
+    resolved, modules, dependent, errors = {}, {}, {}, []
     for name, rule in rules.items():
         if 'method' in rule:
             if metadata is None:
@@ -308,17 +437,36 @@ def resolve_functions(image, metadata, rules):
                 errors.append(f'{name}: {error}')
                 continue
             modules.setdefault(rule['module'], []).append((name, rule, token))
+        elif 'from_function' in rule:
+            dependent[name] = rule
         else:
             try:
                 pattern, mask = rule_bytes(rule)
                 _, count, start = image.sections['__TEXT', '__text']
                 positions = list(scan(image.data, pattern, mask, start, start + count))
-                if len(positions) != 1:
-                    errors.append(f'{name}: expected one verified match, found {len(positions)}')
-                    continue
-                address = image.vm(positions[0]) - rule.get('offset', 0)
-                image.body(address)
-                resolved[name] = address
+                filtered = any(k in rule for k in ('same_target', 'distinct_targets', 'target_verify'))
+                if rule.get('function_start') or filtered:
+                    matched = []
+                    for pos in positions:
+                        vm = image.vm(pos)
+                        address = image.function_of(vm) if rule.get('function_start') else vm - rule.get('offset', 0)
+                        if address not in image.function_set:
+                            continue
+                        body = image.body(address)
+                        offset = vm - address
+                        if 0 <= offset <= len(body) - len(pattern) and _native_candidate_ok(image, body, address, offset, rule):
+                            matched.append(address)
+                    if len(matched) != 1:
+                        errors.append(f'{name}: expected one verified match, found {len(matched)}')
+                        continue
+                    resolved[name] = matched[0]
+                else:
+                    if len(positions) != 1:
+                        errors.append(f'{name}: expected one verified match, found {len(positions)}')
+                        continue
+                    address = image.vm(positions[0]) - rule.get('offset', 0)
+                    image.body(address)
+                    resolved[name] = address
             except RuntimeError as error:
                 errors.append(f'{name}: {error}')
     for module, members in modules.items():
@@ -364,6 +512,22 @@ def resolve_functions(image, metadata, rules):
             resolved.update(dict(unique(candidates, f'{module} native method table')))
         except RuntimeError as error:
             errors.append(f'{module} method table: {error}')
+    for name, rule in dependent.items():
+        parent_name = rule['from_function']
+        if parent_name not in resolved:
+            errors.append(f'{name}: base function {parent_name} was not resolved')
+            continue
+        try:
+            parent = resolved[parent_name]
+            body = image.body(parent)
+            pattern, mask = rule_bytes(rule)
+            pos = unique(scan(body, pattern, mask), name)
+            target = branch_target(body, parent, pos + rule.get('call_at', 0))
+            require(target is not None, f'{name}: expected direct branch target')
+            image.body(target)
+            resolved[name] = target
+        except RuntimeError as error:
+            errors.append(f'{name}: {error}')
     for name, address in resolved.items():
         try:
             verify_function(image, address, rules[name])
@@ -378,11 +542,16 @@ def signed(value, bits):
     return value - (1 << bits) if value & (1 << (bits - 1)) else value
 
 
-def direct_call_target(body, function, offset):
-    if 0 <= offset <= len(body) - 4:
+def branch_target(body, function, offset, allow_branch=True):
+    if offset % 4 == 0 and 0 <= offset <= len(body) - 4:
         instruction = struct.unpack_from('<I', body, offset)[0]
-        if instruction & 0xfc000000 == 0x94000000:
+        opcode = instruction & 0xfc000000
+        if opcode == 0x94000000 or (allow_branch and opcode == 0x14000000):
             return function + offset + signed(instruction & 0x3ffffff, 26) * 4
+
+
+def direct_call_target(body, function, offset):
+    return branch_target(body, function, offset, allow_branch=False)
 
 
 def decode(image, address, kind):

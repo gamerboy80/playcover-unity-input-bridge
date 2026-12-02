@@ -13,8 +13,8 @@ included or distributed.
 
 | Game | Profile | Backend | Status |
 | --- | --- | --- | --- |
-| Zenless Zone Zero 3.3.1 | [`zzz`](profiles/com.HoYoverse.Nap-3.3.1.json) | Unity Input System | Updated methods and object layouts verified; launch and device initialization checked |
-| Zenless Zone Zero 3.3.1 | [`zzz-test`](profiles/com.HoYoverse.Nap-3.3.1-platform-pc-settings-test.json) | Unity Input System | Experimental app-platform and mobile-settings profile |
+| Zenless Zone Zero 3.4.0 | [`zzz`](profiles/com.HoYoverse.Nap-3.4.0.json) | Unity Input System | Launch verified. Gameplay checks pending. |
+| Zenless Zone Zero 3.4.0 | [`zzz-test`](profiles/com.HoYoverse.Nap-3.4.0-platform-pc-settings-test.json) | Unity Input System | Experimental app-platform and mobile-settings profile. Runtime checks pending. |
 | Honkai: Star Rail 4.7.0 | [`hsr`](profiles/com.HoYoverse.hkrpgoversea-4.7.0.json) | Unity legacy input / InControl | Static verification complete, gameplay verification pending |
 | Honkai: Star Rail 4.7.0 | [`hsr-test`](profiles/com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test.json) | Unity legacy input / InControl | Experimental app-platform and mobile-settings profile |
 | Arknights: Endfield 1.6.3 | [`com.gryphline.endfield.ios-1.6.3`](profiles/com.gryphline.endfield.ios-1.6.3.json) | Unity Input System + legacy input | Experimental; WASD, capture, mouse look and menu clicks validated |
@@ -24,8 +24,8 @@ app matching. Validation applies only to the listed binary versions. See
 [ZZZ analysis](docs/games/zzz.md) and [HSR analysis](docs/games/hsr.md) for details and
 remaining limitations.
 
-The ZZZ 3.3.0 and HSR 4.6.0 profiles remain available by their full IDs for older
-installations and restoration.
+The ZZZ 3.3.0, ZZZ 3.3.1 and HSR 4.6.0 profiles remain available by their full IDs
+for older installations and restoration.
 
 ## Requirements
 
@@ -83,7 +83,7 @@ python3 patch.py resolve --profile zzz-test --app '/path/to/Zenless Zone Zero.ap
 python3 patch.py resolve --profile hsr --app '/path/to/Honkai Star Rail.app'
 ~~~
 
-Automatic detection covers the examined ZZZ metadata layout and HSR native
+Automatic detection covers the examined ZZZ metadata layouts and HSR native
 signature contract. A changed metadata format, native code shape or input backend
 can require a resolver update. See
 [signature detection](docs/signatures.md) for the checks and limitations.
@@ -198,13 +198,3 @@ Original project code and documentation are licensed under the [MIT License](LIC
 That license does not grant rights to game code or assets. The optional
 PlayTools patch remains under its upstream AGPL-3.0 license in
 [patches/PlayTools-LICENSE](patches/PlayTools-LICENSE).
-
-## PlayCover plugins
-
-PlayCover builds with **Custom Plugins** support can load native dylibs through
-PlayTools. The [Veritas port](plugins/veritas/README.md) provides Honkai: Star Rail combat
-meters, portraits, stats, turn/AV charts, exports and a local event API. Both
-plugin stagers use managed-name lookup plus native signature validation.
-Expanded Veritas features still require live gameplay verification.
-The [ZZZ live damage preview](plugins/zzz_damage/README.md) shows damage and DPS
-by source entity and includes a diagnostic capture for attribution checks.

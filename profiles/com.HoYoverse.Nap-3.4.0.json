@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "id": "com.HoYoverse.Nap-3.4.0",
+  "game": "Zenless Zone Zero",
+  "version": "3.4.0",
+  "bundle_id": "com.HoYoverse.Nap",
+  "executable": "ZenlessZoneZero",
+  "architecture": "arm64",
+  "framework_binary": "Frameworks/UnityFramework.framework/UnityFramework",
+  "original_sha256": "94d129d49660082439700af75325ec325074bafb90b945afb5b640e327fe36c2",
+  "patches": [
+    {
+      "name": "pc-input-selector",
+      "reason": "Return PC enum 2 (mov w0,#2; ret). Create the bridge Mouse before enabling original mouse processing to avoid the startup null-control exception.",
+      "file_offset": "0x10f7dcd0",
+      "expected": "f44fbea9fd7b01a9",
+      "replacement": "40008052c0035fd6"
+    },
+    {
+      "name": "keyboard-settings-category",
+      "reason": "Retain keyboard binding category 8 in the mobile settings registry while preserving all other platform filters.",
+      "file_offset": "0x1089ce6c",
+      "expected": "81010054",
+      "replacement": "0c000014"
+    }
+  ],
+  "bridge": {
+    "backend": "unity-input-system-v1",
+    "image_suffix": "/UnityFramework.framework/UnityFramework",
+    "mouse_state_bytes": 49,
+    "addresses": {
+      "Statics": "0x1cd505f8",
+      "NewString": "0x13fd577c",
+      "AddDevice": "0x1393cfb4",
+      "MouseMakeCurrent": "0x138f3b1c",
+      "NativeTime": "0x13e25008",
+      "QueueInputEvent": "0x13e25044",
+      "ScreenWidth": "0x13ddf798",
+      "ScreenHeight": "0x13ddf7a8",
+      "CursorLock": "0x13d5d6a8",
+      "CursorVisible": "0x13d5d688",
+      "ReadVector2": "0x0",
+      "EnableMouseProcessing": "0xb2ded88",
+      "GetMouseProcessing": "0xb2dec98",
+      "MouseProcessingEnabled": "0xb2deb24",
+      "ReadProcessedScroll": "0xb2de7f4",
+      "LegacyMousePresent": "0x13e23744",
+      "LegacyMousePresentSlot": "0x1cd4d188"
+    },
+    "fields": {
+      "StaticInputManager": "0x2c250",
+      "StaticKeyboard": "0x2c6a0",
+      "StaticMouse": "0x2c8a8",
+      "DeviceID": "0x148",
+      "StateBlock": "0x78",
+      "MousePosition": "0x170",
+      "MouseDelta": "0x158",
+      "MouseScroll": "0x188"
+    },
+    "native_menu_buttons": true
+  },
+  "validation": {
+    "keyboard_mouse": "Native method addresses, object fields and bridge layout verified statically. Live title-screen launch and device initialization verified. Gameplay keyboard, mouse and keybinding checks pending.",
+    "trackpad": "In-game scrolling verification pending.",
+    "evidence": "docs/games/zzz.md"
+  }
+}

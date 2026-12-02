@@ -19,14 +19,14 @@ python3 patch.py update --profile zzz --app '/path/to/Game.app'
 python3 patch.py restore --profile zzz --app '/path/to/Game.app'
 ```
 
-`zzz` selects the reviewed ZZZ 3.3.1 profile by default.
+`zzz` selects the reviewed ZZZ 3.4.0 profile by default.
 Profiles use `<bundle-id>-<version>.json`. With `--app`, bundle ID, version and
 executable select an exact profile automatically. For an unknown ZZZ version,
 `apply` attempts [metadata and signature resolution](signatures.md), including
 field extraction and independent native checks. Missing or ambiguous evidence
 stops installation. Explicit versioned profile mismatches are rejected. The
 resolved original framework SHA-256 must still match before installation.
-Old `zzz-3.3.0` and `hsr` names remain aliases; existing backups stay in place. Without `--app`, the bundle
+The `zzz-3.3.0` and `zzz-3.3.1` aliases select older profiles. Existing backups stay in place. Without `--app`, the bundle
 ID selects PlayCover's application path. `update` rebuilds/reapplies the **same
 exact game build's** patch; it does not port a patch to a game update.
 
