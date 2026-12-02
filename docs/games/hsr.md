@@ -21,6 +21,22 @@ The test profile writes enum 3 at `0x1111178` and changes the secondary
 mobile predicate comparison at `0x1110da0`. Both profiles apply the same
 menu input edits.
 
+The 4.7.0 managed method table maps `Input.GetKeyInt` to `0xf16cc9c`
+and the two `Input.GetKey` overloads to `0xf16ce64` and `0xf16ce74`.
+Each wrapper loads a callback and branches to it with x0 intact. The first
+overload and `GetKeyInt` both load slot `0x1664cc68`. The other overload
+loads a different slot. The same check distinguishes the down and up overloads.
+The position and scroll callbacks belong to `get_mousePosition_Injected` and
+`get_mouseScrollDelta_Injected`, which pass the output pointer in x0. The
+separate `get_mouseScrollDelta` value-returning wrapper contains the BLR used
+for UI scroll normalization.
+
+The overload at `0xf1bca0c` contains the UI scroll call. The overload at
+`0xf1bc9a0` has no matching site. The metadata accessor signatures use
+the string decoder's key increment, the 70-byte type stride, the method
+index arithmetic and the indexed pointer-table load. These instructions
+locate the tables independently of the functions' stack frames.
+
 ## 4.6.0
 
 Profile: `com.HoYoverse.hkrpgoversea-4.6.0`; bundle:

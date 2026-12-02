@@ -12,7 +12,8 @@ import subprocess
 import sys
 import tempfile
 
-from profiles import DEFAULT_PROFILE, PROFILE_ALIASES, instruction_patches, load_profile, match_app, require, select_profile, profile_paths
+from profiles import (AUTO_ALIASES, DEFAULT_PROFILE, PROFILE_ALIASES, NoMatchingProfile, instruction_patches,
+                      load_profile, match_app, require, select_profile, profile_paths)
 import bridge_registry
 import backups
 from macho import add_dylib, has_dylib, executable_content
@@ -729,33 +730,29 @@ def main():
         source = app_template(app_info, args.profile)
         resolve_app_profile(app, app_info, source)
         return
-    try:
-        profile = (select_profile(app_info, args.profile)
-                   if app_info else load_profile(args.profile or DEFAULT_PROFILE))
-    except RuntimeError as error:
-        if (args.command != 'install' or app_info is None or args.profile not in (None, 'zzz', 'zzz-test', 'hsr', 'hsr-test') or
-                (args.profile is None and 'No matching profile' not in str(error))):
-            raise
-        profile = resolve_app_profile(app, app_info, app_template(app_info, args.profile))
-    local = None
-    app = (app or Path.home() / 'Library/Containers/io.playcover.PlayCover/Applications' /
-           (profile['bundle_id'] + '.app')).expanduser().resolve()
-    if args.command != 'build' and app_info is None:
-        app_info = read_app_info(app)
-        try:
-            select_profile(app_info, profile['id'])
-        except RuntimeError:
-            if args.command != 'install' or args.profile not in (None, 'zzz', 'zzz-test', 'hsr', 'hsr-test'):
-                raise
-            profile = resolve_app_profile(app, app_info, profile)
-    detected = None
-    detected_status = None
+    profile = None
+    if app is None:
+        profile = load_profile(args.profile or DEFAULT_PROFILE)
+        app = (Path.home() / 'Library/Containers/io.playcover.PlayCover/Applications' /
+               (profile['bundle_id'] + '.app')).resolve()
+        if args.command != 'build':
+            app_info = read_app_info(app)
+    local = detected = detected_status = None
     if args.command in ('status', 'restore', 'update'):
         detected = applied_profile(app, app_info)
+    if detected and args.profile is None:
+        profile, state, local, detected_status = detected
+    elif app_info is not None:
+        requested = args.profile if args.app else args.profile or 'zzz'
+        try:
+            profile = select_profile(app_info, requested)
+        except NoMatchingProfile:
+            if args.command != 'install' or (args.profile is not None and args.profile not in AUTO_ALIASES):
+                raise
+            profile = resolve_app_profile(app, app_info, app_template(app_info, requested))
         if detected:
             active_profile, state, local, detected_status = detected
-            if (args.command in ('restore', 'update') and args.profile is not None and
-                    active_profile['id'] != profile['id']):
+            if args.command in ('restore', 'update') and active_profile['id'] != profile['id']:
                 raise RuntimeError(
                     f'{profile_name(active_profile)} is active, not {profile_name(profile)}. '
                     'Rerun without --profile and include --app to act on the active profile.')

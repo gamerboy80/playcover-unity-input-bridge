@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "id": "hsr-legacy-arm64-v3",
+  "id": "hsr-legacy-arm64-v5",
   "bundle_id": "com.HoYoverse.hkrpgoversea",
   "metadata": "none",
   "functions": {
@@ -147,115 +147,99 @@
   },
   "extract": {
     "MousePositionSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "MousePositionSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "MouseScrollSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "MouseScrollSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "MouseButtonSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "MouseButtonSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "MouseButtonDownSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "MouseButtonDownSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "MouseButtonUpSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "MouseButtonUpSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "AxisSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "AxisSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "AxisRawSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "AxisRawSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "LegacyMousePresentSlot": {
-      "pattern": "0800009008010091000140f900001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "LegacyMousePresentSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 0,
       "alignment": 8
     },
     "KeySlotCrosscheck0": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "KeySlotCrosscheck0",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "KeySlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "KeySlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "KeyDownSlotCrosscheck0": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "KeyDownSlotCrosscheck0",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "KeyDownSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "KeyDownSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "KeyUpSlotCrosscheck0": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "KeyUpSlotCrosscheck0",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "KeyUpSlot": {
-      "pattern": "0800009008010091010140f920001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "KeyUpSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 1,
       "alignment": 8
     },
     "AnyKeySlot": {
-      "pattern": "0800009008010091000140f900001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "AnyKeySlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 0,
       "alignment": 8
     },
     "AnyKeyDownSlot": {
-      "pattern": "0800009008010091000140f900001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "AnyKeyDownSlotGetter",
-      "kind": "adrp-add-load",
+      "kind": "callback-slot",
+      "arguments": 0,
       "alignment": 8
     },
     "UIScrollReturn": {
@@ -422,20 +406,28 @@
     "legacy_sha256": "29c5e8960e90bdd1f877f2b3e040deb965506325c922e826c80fee5840115dcd",
     "helpers": {
       "strings": {
-        "pattern": "ff8301d1f65703a9f44f04a9fd7b05a9fd030091e00f00b91f040031000c005400000090000000910000009400000090",
-        "mask": "ffffffffffffffffffffffffffffffffff03c0ffffffffffffffffffffffffff1f00009fff03c0ff000000fc1f00009f"
+        "pattern": "4b908ad20b06a3f20b9cc1f24b07ecf2",
+        "mask": "ffffffffffffffffffffffffffffffff",
+        "function_start": true
       },
       "types": {
-        "pattern": "fc6fbaa9fa6701a9f85f02a9f65703a9f44f04a9fd7b05a9fd0300911f040031001d0054f30300aa16000090c80240f900d960f8801c00b5000000900000009100000094c80240f908d973f8e81a00b5",
-        "mask": "ffffffffffffffffffffffffffffffffffffffffffffffffff03c0ffffffffffffffffffffffffff1f00009fff03c0ffffffffffffffffff1f00009fff03c0ff000000fcff03c0ffffffffffffffffff"
+        "pattern": "0900009029010091180140f9280180b90803088bc9088052",
+        "mask": "1f00009fff03c0ffff03c0ffff03c0ffffffffffffffffff",
+        "function_start": true
       },
       "methods": {
-        "pattern": "08000090080140f90900009029010091290180b90801098be903002a2aa18fd26ab6b7f2ea09c0f2297d0a9b29fd4ed3aafb82528a14a072297d0a9b8a368152ea09a0724b0380520120ab9b20010aca",
-        "mask": "1f00009fff03c0ff1f00009fff03c0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "pattern": "2aa18fd26ab6b7f2ea09c0f2297d0a9b29fd4ed3aafb82528a14a072297d0a9b",
+        "mask": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "function_start": true
       },
       "pointers": {
-        "pattern": "f44fbea9fd7b01a9fd0300911370001281000034e00313aa00000094a00000b50800009008010091080140f9005973f8fd7b41a9f44fc2a8c0035fd6",
-        "mask": "ffffffffffffffffff03c0ffffffffffffffffffffffffff000000fcffffffff1f00009fff03c0ffff03c0ffffffffffffffffffffffffffffffffff"
+        "pattern": "0800009008010091080140f9005973f8",
+        "mask": "1f00009fff03c0ffff03c0ffffffffff",
+        "function_start": true,
+        "verify": {
+          "pattern": "13700012",
+          "search": true
+        }
       }
     },
     "locations": {
@@ -541,6 +533,89 @@
         "verify": {
           "pattern": "0100805200000014",
           "mask": "dfffffff000000fc"
+        }
+      },
+      "MousePositionSlotGetter": {
+        "class": "Input",
+        "method": "get_mousePosition_Injected"
+      },
+      "MouseScrollSlotGetter": {
+        "class": "Input",
+        "method": "get_mouseScrollDelta_Injected"
+      },
+      "MouseButtonSlotGetter": {
+        "class": "Input",
+        "method": "GetMouseButton"
+      },
+      "MouseButtonDownSlotGetter": {
+        "class": "Input",
+        "method": "GetMouseButtonDown"
+      },
+      "MouseButtonUpSlotGetter": {
+        "class": "Input",
+        "method": "GetMouseButtonUp"
+      },
+      "AxisSlotGetter": {
+        "class": "Input",
+        "method": "GetAxis"
+      },
+      "AxisRawSlotGetter": {
+        "class": "Input",
+        "method": "GetAxisRaw"
+      },
+      "LegacyMousePresentSlotGetter": {
+        "class": "Input",
+        "method": "get_mousePresent"
+      },
+      "KeySlotCrosscheck0": {
+        "class": "Input",
+        "method": "GetKey",
+        "shares_callback_with": "GetKeyInt",
+        "arguments": 1
+      },
+      "KeySlotGetter": {
+        "class": "Input",
+        "method": "GetKeyInt"
+      },
+      "KeyDownSlotCrosscheck0": {
+        "class": "Input",
+        "method": "GetKeyDown",
+        "shares_callback_with": "GetKeyDownInt",
+        "arguments": 1
+      },
+      "KeyDownSlotGetter": {
+        "class": "Input",
+        "method": "GetKeyDownInt"
+      },
+      "KeyUpSlotCrosscheck0": {
+        "class": "Input",
+        "method": "GetKeyUp",
+        "shares_callback_with": "GetKeyUpInt",
+        "arguments": 1
+      },
+      "KeyUpSlotGetter": {
+        "class": "Input",
+        "method": "GetKeyUpInt"
+      },
+      "AnyKeySlotGetter": {
+        "class": "Input",
+        "method": "get_anyKey"
+      },
+      "AnyKeyDownSlotGetter": {
+        "class": "Input",
+        "method": "get_anyKeyDown"
+      },
+      "ScrollWrapperReturnFunction": {
+        "class": "Input",
+        "method": "get_mouseScrollDelta"
+      },
+      "UIScrollReturnFunction": {
+        "class": "PointerInputModule",
+        "method": "GetMousePointerEventData",
+        "verify": {
+          "pattern": "c0023fd6150000b4a00200bda10200bda1835cf8010000b43f0000b9",
+          "mask": "ffffffff1f0000ffff03c0ffff03c0ffffffffff1f0000ffff03c0ff",
+          "search": true
         }
       }
     },

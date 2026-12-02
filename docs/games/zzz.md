@@ -32,6 +32,17 @@ at `0x10f7dbc8` and `0x10f7dac0` both reference the static pointer slot at
 
 The field offsets come from verified native getters. The FastMouse setup
 uses a 49-byte mouse state, matching `mouse_state_bytes` in both profiles.
+`Mouse.get_current`, `Keyboard.get_current` and `InputSystem.AddDevice`
+each contain one ADRP/ADD/LDR/ADD/LDR chain for the device statics in
+3.3.1 and 3.4.0. The first load reads the shared pointer slot and the
+second reads the member. The two getters return that member in x0.
+In 3.3.0, the selector helpers and `AddDevice` build the byte index with
+MOVZ/MOVK and use an unscaled register-offset LDR. Both forms lead to the
+reviewed static pointer and manager field in their respective binaries.
+`NativeInputSystem.IOCTL` at `0x13e25058` in 3.4.0 loads its callback into
+x4 and tail-calls it with x0–x3 intact. Its independently resolved metadata
+token distinguishes the module's registration table from shifted tables
+that also appear to contain valid zero- and one-argument callbacks.
 `NewString` at `0x13fd577c` receives a UTF-8 pointer and byte length.
 The bridge enables the game's mouse processor through the boolean setter at
 `0xb2ded88` after creating the Mouse. See the profiles for the full address

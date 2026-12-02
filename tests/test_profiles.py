@@ -39,7 +39,7 @@ class ProfileTests(unittest.TestCase):
                 wrong = dict(info, **{key: 'unsupported'})
                 with self.assertRaisesRegex(RuntimeError, 'No matching profile'):
                     select_profile(wrong)
-                with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                with self.assertRaisesRegex(RuntimeError, 'does not match|No matching profile'):
                     select_profile(wrong, alias)
         with tempfile.TemporaryDirectory() as tmp, patch.object(module, 'ROOT', Path(tmp)):
             directory = Path(tmp) / 'profiles'

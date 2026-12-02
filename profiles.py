@@ -17,6 +17,7 @@ PROFILE_ALIASES = {
     'zzz-test': 'com.HoYoverse.Nap-3.4.0-platform-pc-settings-test',
     'hsr-test': 'com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test',
 }
+AUTO_ALIASES = {'zzz', 'zzz-test', 'hsr', 'hsr-test'}
 ADDRESS_NAMES = {
     'Statics', 'NewString', 'AddDevice', 'MouseMakeCurrent', 'NativeTime',
     'QueueInputEvent', 'ScreenWidth', 'ScreenHeight', 'CursorLock', 'CursorVisible',
@@ -168,14 +169,22 @@ def match_app(profile, info):
         ('CFBundleExecutable', 'executable')))
 
 
+class NoMatchingProfile(RuntimeError):
+    """The app identity has no eligible exact profile."""
+
+
 def select_profile(info, profile_id=None):
+    test_only = False
     if profile_id:
         profile = load_profile(profile_id)
-        require(match_app(profile, info),
-                f"This app does not match profile {profile['id']}. Check the game version or choose another profile.")
-        return profile
+        if match_app(profile, info):
+            return profile
+        if (profile_id not in AUTO_ALIASES or profile['bundle_id'] != info.get('CFBundleIdentifier') or
+                profile['executable'] != info.get('CFBundleExecutable')):
+            raise RuntimeError(f"This app does not match profile {profile['id']}. Check the game version or choose another profile.")
+        test_only = profile.get('test_only', False)
     matches = [p for p in (load_profile(path.stem) for path in profile_paths())
-               if not p.get('test_only') and match_app(p, info)]
+               if p.get('test_only', False) == test_only and match_app(p, info)]
     reviewed = [p for p in matches if not p.get('resolution')]
     matches = reviewed or matches
     if not reviewed and len(matches) > 1:
@@ -184,7 +193,8 @@ def select_profile(info, profile_id=None):
             expected = hashlib.sha256(json.dumps(json.loads(contract.read_text()), sort_keys=True).encode()).hexdigest()
             matches = [p for p in matches if p.get('resolution', {}).get('contract_sha256') == expected]
     identity = f"{info.get('CFBundleIdentifier', '?')} {info.get('CFBundleShortVersionString', '?')}"
-    require(matches, f"No matching profile for {identity}. Run `python3 patch.py profiles` to see supported game versions.")
+    if not matches:
+        raise NoMatchingProfile(f"No matching profile for {identity}. Run `python3 patch.py profiles` to see supported game versions.")
     require(len(matches) == 1, f'Ambiguous profiles for {identity}; select --profile explicitly')
     return matches[0]
 

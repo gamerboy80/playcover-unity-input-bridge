@@ -116,21 +116,14 @@ class Metadata:
     """Detect the examined unencrypted record layout by independent sentinel records."""
     def __init__(self, data):
         self.data = data
-        sentinel = b'mscorlib\0\0mscorlib.dll\0<Module>\0Locale\0.ctor\0'
+        sentinel = b'mscorlib\0\0mscorlib.dll\0'
         self.strings = unique(scan(data, sentinel, b'\xff' * len(sentinel), alignment=1), 'Metadata string pool')
         empty_s = sentinel.index(b'\0\0') + 1
-        module_s = sentinel.index(b'<Module>\0')
-        locale_s = sentinel.index(b'Locale\0')
-        ctor_s = sentinel.index(b'.ctor\0')
-        gettext_pos = data.find(b'\0GetText\0', self.strings, self.strings + 256)
-        require(gettext_pos >= 0, 'Metadata string pool is missing GetText')
-        gettext_s = gettext_pos + 1 - self.strings
-
         (self.type_tok0, self.type_stride, self.d_type_name,
-         self.d_type_ns, self.d_type_mstart) = self._detect_types(data, empty_s, module_s, locale_s)
+         self.d_type_ns, self.d_type_mstart) = self._detect_types(data, empty_s)
 
         (self.method_tok0, self.method_stride, self.d_meth_decl,
-         self.d_meth_name, self.d_meth_param, self.meth_lo, self.meth_hi) = self._detect_methods(data, ctor_s, gettext_s)
+         self.d_meth_name, self.d_meth_param, self.meth_lo, self.meth_hi) = self._detect_methods(data)
 
         self.classes = {}
         max_col = max(0, self.d_type_name, self.d_type_ns, self.d_type_mstart)
@@ -146,7 +139,15 @@ class Metadata:
             self.classes.setdefault((namespace, name), []).append((index, mstart))
         require(len(self.classes) > 100, 'Metadata type table is incomplete')
 
-    def _detect_types(self, data, empty_s, module_s, locale_s):
+    def _names_at(self, column, stride, names):
+        for row, name in enumerate(names):
+            index = struct.unpack_from('<I', self.data, column + row * stride)[0]
+            start = self.strings + index
+            if index >= 32 * 1024 * 1024 or not self.data.startswith(b'\0' + name + b'\0', start - 1):
+                return False
+        return True
+
+    def _detect_types(self, data, empty_s):
         candidates = []
         for tok0 in scan(data, struct.pack('<I', 0x02000001), b'\xff' * 4, alignment=4):
             for stride in range(64, 129, 4):
@@ -158,8 +159,7 @@ class Metadata:
                 offsets = [d for d in range(-(stride - 4), stride, 4)
                            if 0 <= tok0 + d and tok0 + 2 * stride + d + 4 <= len(data)]
                 name_cols = [d for d in offsets
-                             if struct.unpack_from('<I', data, tok0 + d)[0] == module_s
-                             and struct.unpack_from('<I', data, tok0 + stride + d)[0] == locale_s]
+                             if self._names_at(tok0 + d, stride, (b'<Module>', b'Locale'))]
                 mstart_cols = [d for d in offsets
                                if struct.unpack_from('<I', data, tok0 + d)[0] == 0xffffffff
                                and struct.unpack_from('<I', data, tok0 + stride + d)[0] == 0
@@ -173,6 +173,7 @@ class Metadata:
                             cols = (0, d_name, d_mstart, d_ns)
                             if len(set(cols)) != 4 or max(cols) - min(cols) >= stride:
                                 continue
+                            module_s = struct.unpack_from('<I', data, tok0 + d_name)[0]
                             if self._valid_type_table(data, tok0, stride, d_name, d_ns, max(cols), empty_s, module_s):
                                 candidates.append((tok0, stride, d_name, d_ns, d_mstart))
         return unique(candidates, 'IL2CPP type records')
@@ -201,7 +202,7 @@ class Metadata:
                     return False
         return True
 
-    def _detect_methods(self, data, ctor_s, gettext_s):
+    def _detect_methods(self, data):
         candidates = []
         for tok0 in scan(data, struct.pack('<I', 0x06000001), b'\xff' * 4, alignment=2):
             for stride in range(24, 65, 2):
@@ -215,9 +216,7 @@ class Metadata:
                 decl_cols = [d for d in word_offsets
                              if all(struct.unpack_from('<I', data, tok0 + r * stride + d)[0] == 1 for r in range(3))]
                 name_cols = [d for d in word_offsets
-                             if (struct.unpack_from('<I', data, tok0 + d)[0] == ctor_s and
-                                 struct.unpack_from('<I', data, tok0 + stride + d)[0] == gettext_s and
-                                 struct.unpack_from('<I', data, tok0 + 2 * stride + d)[0] == gettext_s)]
+                             if self._names_at(tok0 + d, stride, (b'.ctor', b'GetText', b'GetText'))]
                 param_cols = [d for d in range(-(stride - 1), stride)
                               if 0 <= tok0 + d and tok0 + 2 * stride + d < len(data)
                               and data[tok0 + d] == 0 and data[tok0 + stride + d] == 1 and data[tok0 + 2 * stride + d] == 2]
@@ -272,6 +271,14 @@ def rule_bytes(rule):
     mask = bytes.fromhex(rule.get('mask', 'ff' * len(pattern)))
     require(len(pattern) == len(mask) and 4 <= len(pattern) <= 4096 and len(pattern) % 4 == 0, 'Invalid ARM64 signature')
     return pattern, mask
+
+
+def instruction_sites(body, rule):
+    pattern, mask = rule_bytes(rule)
+    if rule.get('search'):
+        return list(scan(body, pattern, mask))
+    offset = rule.get('offset', 0)
+    return [offset] if matches(body[offset:offset + len(pattern)], pattern, mask) else []
 
 
 class HsrMethods:
@@ -347,16 +354,29 @@ class HsrMethods:
     def address(self, rule):
         candidates = []
         overloads = self.index.get((rule['class'], rule['method']), ())
+        sibling_method = rule.get('shares_callback_with')
+        if sibling_method:
+            owners = (idx for idx in self.classes.get(rule['class'], ())
+                      if sibling_method in self.class_methods.get(idx, {}))
+            methods = self.class_methods[unique(owners, f'{rule["class"]}.{sibling_method} declaring type')]
+            sibling = unique(methods[sibling_method], sibling_method)
+            sibling_slot = callback_slot(self.image, sibling, rule['arguments'])
+            overloads = methods.get(rule['method'], ())
         for address in overloads:
             if not address:
                 continue
             body = self.image.body(address)
-            if 'verify' in rule:
-                check = rule['verify']
-                offset = check.get('offset', 0)
-                pattern, mask = rule_bytes(check)
-                if not matches(body[offset:offset + len(pattern)], pattern, mask):
+            if sibling_method:
+                if address == sibling:
                     continue
+                try:
+                    slot = callback_slot(self.image, address, rule['arguments'])
+                except RuntimeError:
+                    continue
+                if slot != sibling_slot:
+                    continue
+            if 'verify' in rule and not instruction_sites(body, rule['verify']):
+                continue
             if rule.get('tail_calls_overload'):
                 if len(body) < 8:
                     continue
@@ -368,23 +388,61 @@ class HsrMethods:
         return unique(candidates, f'{rule["class"]}.{rule["method"]}')
 
 
+def callback_slot(image, address, arguments=0):
+    body = image.body(address)
+    require(len(body) >= 12, 'Truncated callback wrapper')
+    words = [word for word, in struct.iter_unpack('<I', body[:24])]
+    page = words[0]
+    require(page & 0x9f000000 == 0x90000000, 'Expected ADRP in callback wrapper')
+    slot = (address & ~4095) + signed(((page >> 5) & 0x7ffff) * 4 + ((page >> 29) & 3), 21) * 4096
+    base = page & 31
+    scratch = [base]
+    at = 1
+    if words[at] & 0xffc00000 == 0x91000000:
+        slot = decode(image, address, 'adrp-add')
+        base = words[at] & 31
+        scratch.append(base)
+        at += 1
+    if words[at] & 0xffe00000 == 0x52800000:
+        index = words[at] & 31
+        require(index != base, 'Callback index clobbers the slot base')
+        scratch.append(index)
+        displacement = (words[at] >> 5) & 65535
+        at += 1
+        require(at < len(words), 'Truncated indexed callback wrapper')
+        if words[at] & 0xffe00000 == 0x72a00000:
+            require(words[at] & 31 == index, 'Invalid callback index register chain')
+            displacement |= ((words[at] >> 5) & 65535) << 16
+            at += 1
+        require(at + 1 < len(words), 'Truncated indexed callback wrapper')
+        load = words[at]
+        require(load & 0xffe0fc00 == 0xf8606800 and (load >> 16) & 31 == index,
+                'Invalid indexed callback load')
+        slot += displacement
+    else:
+        require(at + 1 < len(words), 'Truncated callback wrapper')
+        load = words[at]
+        require(load & 0xffc00000 == 0xf9400000, 'Expected 64-bit callback slot load')
+        slot += ((load >> 10) & 4095) * 8
+    require((load >> 5) & 31 == base, 'Invalid callback load base')
+    scratch.append(load & 31)
+    require(all(arguments <= reg <= 17 for reg in scratch),
+            'Callback wrapper clobbers a reserved or argument register')
+    require(words[at + 1] == (0xd61f0000 | ((load & 31) << 5)), 'Callback wrapper does not branch to its loaded pointer')
+    require(slot % 8 == 0 and any(segment == '__DATA' and vm <= slot and slot + 8 <= vm + size
+                                  for segment, vm, size, _, _ in image.segments),
+            'Callback slot is misaligned or outside writable data')
+    return slot
+
+
 def verify_function(image, address, rule):
     body = image.body(address)
     require(rule.get('abi') in (None, 'callback'), 'Unsupported function ABI check')
     if 'verify' in rule:
-        check = rule['verify']
-        pattern, mask = rule_bytes(check)
-        offset = check.get('offset', 0)
-        require(matches(body[offset:offset + len(pattern)], pattern, mask),
+        require(len(instruction_sites(body, rule['verify'])) == 1,
                 'method found, but required instructions changed')
     if rule.get('abi') == 'callback':
-        require(len(body) >= 16, 'Truncated callback wrapper')
-        slot = decode(image, address, 'adrp-add-load')
-        load, branch = struct.unpack_from('<II', body, 8)
-        register = load & 31
-        require(branch == (0xd61f0000 | (register << 5)), 'Callback wrapper does not branch to its loaded pointer')
-        require(any(segment == '__DATA' and vm <= slot and slot + 8 <= vm + size
-                    for segment, vm, size, _, _ in image.segments), 'Callback slot is outside writable data')
+        callback_slot(image, address, rule.get('arguments', 0))
     # Existing contracts can still request an explicit entry signature.
     if 'pattern' in rule and 'method' in rule:
         pattern, mask = rule_bytes(rule)
@@ -394,6 +452,18 @@ def verify_function(image, address, rule):
 
 
 def _native_candidate_ok(image, body, address, site_offset, rule):
+    if 'call_prefixes' in rule:
+        target = branch_target(body, address, site_offset + rule['prefix_calls_target_at'])
+        if target not in image.function_set:
+            return False
+        for prefix in rule['call_prefixes']:
+            pattern, mask = rule_bytes(prefix)
+            start = site_offset - len(pattern)
+            if (start >= 0 and matches(body[start:site_offset], pattern, mask)
+                    and direct_call_target(body, address, start) == target):
+                break
+        else:
+            return False
     same = rule.get('same_target')
     if same is not None:
         require(len(same) >= 2, 'same_target requires at least two offsets')
@@ -410,6 +480,10 @@ def _native_candidate_ok(image, body, address, site_offset, rule):
         if target is None or target not in image.function_set:
             return False
         target_body = image.body(target)
+        if check.get('static_deref'):
+            if len(list(static_load_offsets(target_body, dereference=True))) != 1:
+                return False
+            continue
         pattern, mask = rule_bytes(check)
         if check.get('search', True):
             if len(list(scan(target_body, pattern, mask))) != 1:
@@ -423,6 +497,7 @@ def _native_candidate_ok(image, body, address, site_offset, rule):
 
 def resolve_functions(image, metadata, rules):
     resolved, modules, dependent, errors = {}, {}, {}, []
+    matched_sites = {}
     for name, rule in rules.items():
         if 'method' in rule:
             if metadata is None:
@@ -444,7 +519,7 @@ def resolve_functions(image, metadata, rules):
                 pattern, mask = rule_bytes(rule)
                 _, count, start = image.sections['__TEXT', '__text']
                 positions = list(scan(image.data, pattern, mask, start, start + count))
-                filtered = any(k in rule for k in ('same_target', 'distinct_targets', 'target_verify'))
+                filtered = any(k in rule for k in ('same_target', 'distinct_targets', 'target_verify', 'call_prefixes'))
                 if rule.get('function_start') or filtered:
                     matched = []
                     for pos in positions:
@@ -455,11 +530,11 @@ def resolve_functions(image, metadata, rules):
                         body = image.body(address)
                         offset = vm - address
                         if 0 <= offset <= len(body) - len(pattern) and _native_candidate_ok(image, body, address, offset, rule):
-                            matched.append(address)
+                            matched.append((address, offset))
                     if len(matched) != 1:
                         errors.append(f'{name}: expected one verified match, found {len(matched)}')
                         continue
-                    resolved[name] = matched[0]
+                    resolved[name], matched_sites[name] = matched[0]
                 else:
                     if len(positions) != 1:
                         errors.append(f'{name}: expected one verified match, found {len(positions)}')
@@ -474,16 +549,22 @@ def resolve_functions(image, metadata, rules):
             require(any('registration_anchor' in rule or 'pattern' in rule for _, rule, _ in members),
                     'At least one independent registration anchor is required')
             needle = b'\0' + module.encode() + b'\0'
-            string = unique(scan(image.data, needle, b'\xff' * len(needle), alignment=1), module) + 1
-            refs = [pos for pos in scan(image.data, struct.pack('<I', image.vm(string) & 0xffffffff), b'\xff' * 4, alignment=8)
-                    if pos + 8 <= len(image.data) and struct.unpack_from('<Q', image.data, pos)[0] & 0xfffffffff == image.vm(string)]
+            strings = [vm + pos + 1 - start for _, vm, _, start, size in image.segments
+                       for pos in scan(image.data, needle, b'\xff' * len(needle), start, start + size, alignment=1)]
+            require(strings, f'{module}: module name was not found')
         except RuntimeError as error:
             errors.append(f'{module} method table: {error}')
             continue
         candidates = []
+        refs = set()
+        for string in strings:
+            low = struct.pack('<I', string & 0xffffffff)
+            for segment, _, _, start, size in image.segments:
+                if segment != '__TEXT':
+                    refs.update(pos for pos in scan(image.data, low, b'\xff' * 4, start, start + size, alignment=8)
+                                if pos + 8 <= start + size and
+                                struct.unpack_from('<Q', image.data, pos)[0] & 0xfffffffff == string)
         for ref in refs:
-            if not any(name != '__TEXT' and off <= ref < off + stored for name, _, _, off, stored in image.segments):
-                continue
             for delta in range(-80, 81, 8):
                 if ref + delta < 0 or ref + delta + 8 > len(image.data):
                     continue
@@ -496,13 +577,10 @@ def resolve_functions(image, metadata, rules):
                             address = struct.unpack_from('<Q', image.data, entry)[0] & 0xfffffffff
                             body = image.body(address)
                             anchor = rule.get('registration_anchor', rule if 'pattern' in rule else None)
-                            if anchor is not None:
-                                pattern, mask = rule_bytes(anchor)
-                                offset = anchor.get('offset', 0)
-                                valid = (len(list(scan(body, pattern, mask))) == 1 if anchor.get('search')
-                                         else matches(body[offset:offset + len(pattern)], pattern, mask))
-                                if not valid:
-                                    break
+                            if anchor is not None and anchor.get('abi') == 'callback':
+                                callback_slot(image, address, anchor.get('arguments', 0))
+                            elif anchor is not None and len(instruction_sites(body, anchor)) != 1:
+                                break
                             found[name] = address
                         else:
                             candidates.append(tuple(sorted(found.items())))
@@ -520,8 +598,11 @@ def resolve_functions(image, metadata, rules):
         try:
             parent = resolved[parent_name]
             body = image.body(parent)
-            pattern, mask = rule_bytes(rule)
-            pos = unique(scan(body, pattern, mask), name)
+            if 'pattern' in rule:
+                pos = unique(scan(body, *rule_bytes(rule)), name)
+            else:
+                require(parent_name in matched_sites, f'{name}: base function has no verified instruction site')
+                pos = matched_sites[parent_name]
             target = branch_target(body, parent, pos + rule.get('call_at', 0))
             require(target is not None, f'{name}: expected direct branch target')
             image.body(target)
@@ -554,34 +635,81 @@ def direct_call_target(body, function, offset):
     return branch_target(body, function, offset, allow_branch=False)
 
 
+def static_load_offsets(body, result_register=None, dereference=False):
+    """Locate slot -> static storage -> member loads in a resolved ZZZ function."""
+    for offset in range(0, len(body) - 19, 4):
+        page, add, storage, member, load = struct.unpack_from('<5I', body, offset)
+        if (page & 0x9f000000 != 0x90000000 or add & 0xffc00000 != 0x91000000 or
+                storage & 0xffc00000 != 0xf9400000 or 31 in (page & 31, add & 31, storage & 31) or
+                page & 31 != (add >> 5) & 31 or add & 31 != (storage >> 5) & 31):
+            continue
+        end = offset + 20
+        if member & 0xff800000 == 0x91000000:
+            if (load & 0xffc00000 != 0xf9400000 or member & 31 == 31 or
+                    storage & 31 != (member >> 5) & 31 or member & 31 != (load >> 5) & 31):
+                continue
+        elif member & 0xffe00000 == 0x52800000 and load & 0xffe00000 == 0x72a00000:
+            index = member & 31
+            if index in (31, storage & 31) or load & 31 != index or end + 4 > len(body):
+                continue
+            load, = struct.unpack_from('<I', body, end)
+            end += 4
+            if (load & 0xffe0fc00 != 0xf8606800 or (load >> 16) & 31 != index or
+                    (load >> 5) & 31 != storage & 31):
+                continue
+        else:
+            continue
+        if load & 31 == 31 or (result_register is not None and load & 31 != result_register):
+            continue
+        if dereference:
+            if end + 12 > len(body):
+                continue
+            first, pointer, second = struct.unpack_from('<3I', body, end)
+            if (first & 0xff00001f != 0xb4000000 | (load & 31) or
+                    pointer & 0xffc00000 != 0xf9400000 or (pointer >> 5) & 31 != load & 31 or
+                    pointer & 31 == 31 or second & 0xff00001f != 0xb4000000 | (pointer & 31)):
+                continue
+        yield offset
+
+
 def decode(image, address, kind):
     if kind == 'return-pc':
         previous = struct.unpack_from('<I', image.data, image.file(address - 4, 4))[0]
         require(previous & 0xfffffc1f == 0xd63f0000, 'Expected BLR before input return address')
         return address
-    pos = image.file(address, 16)
-    a, b, c, d = struct.unpack_from('<4I', image.data, pos)
+    def words(count):
+        return struct.unpack_from(f'<{count}I', image.data, image.file(address, count * 4))
+
+    if kind == 'static-field':
+        first, = words(1)
+        kind = 'mov32' if first & 0xffe00000 == 0x52800000 else 'add-load'
     if kind in ('adrp-add', 'adrp-add-load'):
+        a, b, *remaining = words(3 if kind == 'adrp-add-load' else 2)
         require(a & 0x9f000000 == 0x90000000 and b & 0xffc00000 == 0x91000000 and
-                (a & 31) == ((b >> 5) & 31) == (b & 31), 'Invalid ADRP/ADD register chain')
+                31 not in (a & 31, b & 31) and (a & 31) == ((b >> 5) & 31), 'Invalid ADRP/ADD register chain')
         value = ((address & ~4095) + signed(((a >> 5) & 0x7ffff) * 4 + ((a >> 29) & 3), 21) * 4096 + ((b >> 10) & 4095))
         if kind == 'adrp-add-load':
+            c = remaining[0]
             require(c & 0xffc00000 == 0xf9400000 and ((c >> 5) & 31) == (b & 31), 'Invalid global load chain')
             value += ((c >> 10) & 4095) * 8
         return value
     if kind == 'add-load':
+        a, b = words(2)
         require(a & 0xff000000 == 0x91000000 and b & 0x3b400000 == 0x39400000 and
                 (a & 31) == ((b >> 5) & 31), 'Invalid ADD/load register chain')
         return (((a >> 10) & 4095) << (12 if a & (1 << 22) else 0)) + (((b >> 10) & 4095) << (b >> 30))
     if kind == 'load':
+        a, = words(1)
         require(a & 0x3b400000 == 0x39400000, 'Expected an unsigned load')
         return ((a >> 10) & 4095) << (a >> 30)
     if kind == 'pair-load':
+        a, = words(1)
         require(a & 0xffc00000 == 0xa9400000, 'Expected a 64-bit pair load')
         value = signed((a >> 15) & 127, 7) * 8
         require(value >= 0, 'Negative object-field offset')
         return value
     if kind == 'mov32':
+        a, b = words(2)
         require(a & 0xffe00000 == 0x52800000 and b & 0xffe00000 == 0x72a00000 and
                 (a & 31) == (b & 31), 'Expected MOVZ/MOVK offset pair')
         return ((a >> 5) & 65535) | (((b >> 5) & 65535) << 16)
@@ -590,6 +718,11 @@ def decode(image, address, kind):
 
 def resolve_profile(binary, metadata_bytes, template, contract, version):
     require(contract['schema_version'] == 1 and contract['bundle_id'] == template['bundle_id'], 'Invalid signature contract')
+    for group in ('addresses', 'fields'):
+        missing = template['bridge'][group].keys() - contract[group].keys()
+        if group == 'addresses' and template['bridge']['backend'] == 'unity-input-system-v1':
+            missing.discard('ReadVector2')  # The resolver disables this optional diagnostic.
+        require(not missing, f'No signature rule for template {group}: {", ".join(sorted(missing))}')
     image = Image(binary)
     require(contract.get('metadata', 'zzz') in ('zzz', 'none'), 'Unsupported metadata resolution mode')
     metadata = Metadata(metadata_bytes) if contract.get('metadata', 'zzz') == 'zzz' else None
@@ -599,21 +732,38 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
     framework_hash = hashlib.sha256(binary).hexdigest()
     managed = contract.get('managed')
     if managed and framework_hash != managed['legacy_sha256']:
-        wanted = {}
-        for rule in managed['functions'].values():
-            wanted.setdefault(rule['class'], set()).add(rule['method'])
-        metadata = HsrMethods(image, metadata_bytes, managed, wanted)
-        function_rules = {**function_rules, **managed['functions']}
         patch_rules = {**patch_rules, **managed['patches']}
+        needed = set(contract['addresses'].values())
+        needed.update(rule['function'] for rule in contract['extract'].values())
+        for patch in template['patches']:
+            rule = patch_rules[patch['name']]
+            needed.update(rule[key] for key in ('function', 'calls', 'call_to') if key in rule)
+        function_rules = {name: rule for name, rule in {**function_rules, **managed['functions']}.items()
+                          if name in needed}
+        wanted = {}
+        for rule in function_rules.values():
+            if 'method' in rule:
+                names = wanted.setdefault(rule['class'], set())
+                names.add(rule['method'])
+                if 'shares_callback_with' in rule:
+                    names.add(rule['shares_callback_with'])
+        metadata = HsrMethods(image, metadata_bytes, managed, wanted)
     functions = resolve_functions(image, metadata, function_rules)
     values, evidence, errors = {}, {}, []
     for name, rule in contract['extract'].items():
         try:
-            body = image.body(functions[rule['function']])
-            pattern, mask = rule_bytes(rule)
-            offset = unique(scan(body, pattern, mask), name)
-            at = functions[rule['function']] + offset + rule.get('offset', 0)
-            value = decode(image, at, rule['kind'])
+            at = functions[rule['function']]
+            if rule['kind'] == 'callback-slot':
+                value = callback_slot(image, at, rule['arguments'])
+            else:
+                body = image.body(at)
+                if rule.get('static_load'):
+                    offsets = static_load_offsets(body, rule.get('result_register'), rule.get('static_deref', False))
+                else:
+                    offsets = scan(body, *rule_bytes(rule))
+                offset = unique(offsets, name)
+                at += offset + rule.get('offset', 0)
+                value = decode(image, at, rule['kind'])
             require(rule.get('minimum', 0) <= value <= rule.get('maximum', 2**64 - 1), f'{name}: implausible resolved value')
             require(value % rule.get('alignment', 1) == 0, f'{name}: misaligned resolved value')
             values[name] = value
@@ -656,8 +806,10 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
             else:
                 candidates = scan(body, pattern, mask)
             found = unique(candidates, patch['name'])
-            offset = image.file(function + found + rule.get('offset', 0))
             expected = bytes.fromhex(rule['expected'])
+            site = found + rule.get('offset', 0)
+            require(0 <= site <= len(body) - len(expected), 'Patch extends outside its verified function')
+            offset = image.file(function + site, len(expected))
             actual = binary[offset:offset + len(expected)]
             require(matches(actual, expected, bytes.fromhex(rule.get('expected_mask', 'ff' * len(expected)))),
                     f'{patch["name"]}: replacement ABI changed')

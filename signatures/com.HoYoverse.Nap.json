@@ -1,44 +1,45 @@
 {
   "schema_version": 1,
-  "id": "zzz-input-system-arm64-v4",
+  "id": "zzz-input-system-arm64-v6",
   "bundle_id": "com.HoYoverse.Nap",
   "functions": {
     "InputSelector": {
-      "pattern": "00000094e00300aa00004091000040f9000040390000003400000034fd7b41a9f44fc2a80000001400000034fd7b41a9f44fc2a800000014",
-      "mask": "000000fce0ffffff0000c0ff1f00c0ffe003c0ff000000ff000000ffffffffffffffffff000000fc000000ffffffffffffffffff000000fc",
+      "pattern": "090040390800003409000034fd7b41a9f44fc2a80000001409000034fd7b41a9f44fc2a800000014",
+      "mask": "ff03c0ff1f0000ff1f0000ffffffffffffffffff000000fc1f0000ffffffffffffffffff000000fc",
       "function_start": true,
-      "same_target": [
-        0,
-        36
-      ],
       "distinct_targets": [
-        36,
-        52
+        20,
+        36
       ],
       "target_verify": [
         {
-          "at": 36,
-          "pattern": "0800009008010091080140f909014091280140f9080000b4000140f9000000b4",
-          "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff1f0000ffe003c0ff000000ff"
+          "at": 20,
+          "static_deref": true
         },
         {
-          "at": 52,
-          "pattern": "0800009008010091080140f909014091280140f9080000b4000140f9000000b4",
-          "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff1f0000ffe003c0ff000000ff"
+          "at": 36,
+          "static_deref": true
         }
-      ]
+      ],
+      "call_prefixes": [
+        {
+          "pattern": "00000094e80300aa69024091200140f9",
+          "mask": "000000fcffffffffff03c0ffff03c0ff"
+        },
+        {
+          "pattern": "00000094e80300aa090080520900a072606a69f8",
+          "mask": "000000fcffffffff1f00e0ff1f00e0ffffffffff"
+        }
+      ],
+      "prefix_calls_target_at": 20
     },
     "InputSelectorHelper1": {
       "from_function": "InputSelector",
-      "pattern": "00000094e00300aa00004091000040f9000040390000003400000034fd7b41a9f44fc2a80000001400000034fd7b41a9f44fc2a800000014",
-      "mask": "000000fce0ffffff0000c0ff1f00c0ffe003c0ff000000ff000000ffffffffffffffffff000000fc000000ffffffffffffffffff000000fc",
-      "call_at": 36
+      "call_at": 20
     },
     "InputSelectorHelper2": {
       "from_function": "InputSelector",
-      "pattern": "00000094e00300aa00004091000040f9000040390000003400000034fd7b41a9f44fc2a80000001400000034fd7b41a9f44fc2a800000014",
-      "mask": "000000fce0ffffff0000c0ff1f00c0ffe003c0ff000000ff000000ffffffffffffffffff000000fc000000ffffffffffffffffff000000fc",
-      "call_at": 52
+      "call_at": 36
     },
     "AddDevice": {
       "module": "Unity.InputSystem.dll",
@@ -215,14 +216,12 @@
       "class": "NativeInputSystem",
       "method": "get_currentTime",
       "parameters": 0,
-      "verify": {
-        "pattern": "080000900801009109008052006969f800001fd6",
-        "mask": "1f00009fff03c0ff1f00e0ffffffffffffffffff"
-      },
       "registration_anchor": {
-        "pattern": "080000900801009109008052006969f800001fd6",
-        "mask": "1f00009fff03c0ff1f00e0ffffffffffffffffff"
-      }
+        "abi": "callback",
+        "arguments": 0
+      },
+      "abi": "callback",
+      "arguments": 0
     },
     "QueueInputEvent": {
       "module": "UnityEngine.InputModule.dll",
@@ -230,14 +229,12 @@
       "class": "NativeInputSystem",
       "method": "QueueInputEvent",
       "parameters": 1,
-      "verify": {
-        "pattern": "080000900801009109008052016969f820001fd6",
-        "mask": "1f00009fff03c0ff1f00e0ffffffffffffffffff"
-      },
       "registration_anchor": {
-        "pattern": "080000900801009109008052016969f820001fd6",
-        "mask": "1f00009fff03c0ff1f00e0ffffffffffffffffff"
-      }
+        "abi": "callback",
+        "arguments": 1
+      },
+      "abi": "callback",
+      "arguments": 1
     },
     "ScreenWidth": {
       "module": "UnityEngine.CoreModule.dll",
@@ -246,8 +243,7 @@
       "method": "get_width",
       "parameters": 0,
       "registration_anchor": {
-        "pattern": "0800009008010091000140f900001fd6",
-        "mask": "1f00009fff03c0ffff03c0ffffffffff"
+        "abi": "callback"
       },
       "abi": "callback"
     },
@@ -258,8 +254,7 @@
       "method": "get_height",
       "parameters": 0,
       "registration_anchor": {
-        "pattern": "0800009008010091000140f900001fd6",
-        "mask": "1f00009fff03c0ffff03c0ffffffffff"
+        "abi": "callback"
       },
       "abi": "callback"
     },
@@ -271,8 +266,7 @@
       "parameters": 0,
       "abi": "callback",
       "registration_anchor": {
-        "pattern": "0800009008010091000140f900001fd6",
-        "mask": "1f00009fff03c0ffff03c0ffffffffff"
+        "abi": "callback"
       }
     },
     "CursorVisible": {
@@ -283,8 +277,7 @@
       "parameters": 0,
       "abi": "callback",
       "registration_anchor": {
-        "pattern": "0800009008010091000140f900001fd6",
-        "mask": "1f00009fff03c0ffff03c0ffffffffff"
+        "abi": "callback"
       }
     },
     "LegacyMousePresent": {
@@ -294,8 +287,7 @@
       "method": "get_mousePresent",
       "parameters": 0,
       "registration_anchor": {
-        "pattern": "0800009008010091000140f900001fd6",
-        "mask": "1f00009fff03c0ffff03c0ffffffffff"
+        "abi": "callback"
       },
       "abi": "callback"
     },
@@ -314,78 +306,89 @@
       "pattern": "1f0c00710c000054000800511f080071020000541f20007101000054000000141f10007100000054",
       "mask": "1ffcffff1f0000ff00fcffff1ffcffff1f0000ff1ffcffff1f0000ff000000fc1ffcffff1f0000ff",
       "function_start": true
+    },
+    "InputIOCTL": {
+      "module": "UnityEngine.InputModule.dll",
+      "namespace": "UnityEngineInternal.Input",
+      "class": "NativeInputSystem",
+      "method": "IOCTL",
+      "parameters": 4,
+      "registration_anchor": {
+        "abi": "callback",
+        "arguments": 4
+      },
+      "abi": "callback",
+      "arguments": 4
     }
   },
   "extract": {
     "MouseStatics": {
-      "pattern": "0800009008010091080140f909014091200140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
       "function": "MouseCurrent",
-      "kind": "adrp-add",
+      "kind": "adrp-add-load",
       "offset": 0,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true,
+      "result_register": 0
     },
     "KeyboardStatics": {
-      "pattern": "0800009008010091080140f909014091200140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
       "function": "KeyboardCurrent",
-      "kind": "adrp-add",
+      "kind": "adrp-add-load",
       "offset": 0,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true,
+      "result_register": 0
     },
     "ManagerStatics": {
-      "pattern": "0800009008010091080140f909014091200140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffe003c0ff",
       "function": "AddDevice",
-      "kind": "adrp-add",
+      "kind": "adrp-add-load",
       "offset": 0,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true
     },
     "SelectorStatics1": {
-      "pattern": "0800009008010091080140f909014091280140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
       "function": "InputSelectorHelper1",
-      "kind": "adrp-add",
+      "kind": "adrp-add-load",
       "offset": 0,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true,
+      "static_deref": true
     },
     "SelectorStatics2": {
-      "pattern": "0800009008010091080140f909014091280140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
       "function": "InputSelectorHelper2",
-      "kind": "adrp-add",
+      "kind": "adrp-add-load",
       "offset": 0,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true,
+      "static_deref": true
     },
     "StaticMouse": {
-      "pattern": "0800009008010091080140f909014091200140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
       "function": "MouseCurrent",
-      "kind": "add-load",
+      "kind": "static-field",
       "offset": 12,
       "minimum": 8,
       "maximum": 16777216,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true,
+      "result_register": 0
     },
     "StaticKeyboard": {
-      "pattern": "0800009008010091080140f909014091200140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffff03c0ff",
       "function": "KeyboardCurrent",
-      "kind": "add-load",
+      "kind": "static-field",
       "offset": 12,
       "minimum": 8,
       "maximum": 16777216,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true,
+      "result_register": 0
     },
     "StaticInputManager": {
-      "pattern": "0800009008010091080140f909014091200140f9",
-      "mask": "1f00009fff03c0ffff03c0ffff03c0ffe003c0ff",
       "function": "AddDevice",
-      "kind": "add-load",
+      "kind": "static-field",
       "offset": 12,
       "minimum": 8,
       "maximum": 16777216,
-      "alignment": 8
+      "alignment": 8,
+      "static_load": true
     },
     "DeviceID": {
       "pattern": "000040b9c0035fd6",
@@ -438,11 +441,9 @@
       "alignment": 4
     },
     "PresenceSlot": {
-      "pattern": "0800009008010091000140f900001fd6",
-      "mask": "1f00009fff03c0ffff03c0ffffffffff",
       "function": "LegacyMousePresent",
-      "kind": "adrp-add-load",
-      "offset": 0,
+      "kind": "callback-slot",
+      "arguments": 0,
       "alignment": 8
     }
   },

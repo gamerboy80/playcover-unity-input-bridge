@@ -50,7 +50,6 @@ class PatchTests(unittest.TestCase):
                 app, _ = self.fake_app(Path(tmp), copy.deepcopy(detected))
                 for alias, automatic in [(game, True), (source['id'], False)]:
                     with self.subTest(alias=alias), \
-                            patch.object(module, 'select_profile', side_effect=RuntimeError('This app does not match')), \
                             patch.object(module, 'resolve_app_profile', return_value=detected) as resolve, \
                             patch.object(module, 'install') as install, \
                             patch('sys.argv', ['patch.py', 'apply', '--profile', alias, '--app', str(app)]):
@@ -64,6 +63,20 @@ class PatchTests(unittest.TestCase):
                             resolve.assert_not_called()
                             install.assert_not_called()
 
+    def test_apply_alias_uses_the_reviewed_variant_for_an_older_version(self):
+        for alias in ('zzz', 'zzz-test', 'hsr', 'hsr-test'):
+            template = load_profile(alias)
+            version = '3.3.0' if alias.startswith('zzz') else '4.6.0'
+            suffix = '-platform-pc-settings-test' if template.get('test_only') else ''
+            expected = load_profile(f'{template["bundle_id"]}-{version}{suffix}')
+            with self.subTest(alias=alias), tempfile.TemporaryDirectory() as tmp:
+                app, _ = self.fake_app(Path(tmp), copy.deepcopy(expected))
+                with patch.object(module, 'resolve_app_profile') as resolve, patch.object(module, 'install') as install, \
+                        patch('sys.argv', ['patch.py', 'apply', '--profile', alias, '--app', str(app)]):
+                    module.main()
+                resolve.assert_not_called()
+                self.assertEqual(install.call_args.args[1], expected)
+
     def test_restore_with_app_uses_detected_active_profile(self):
         profile = copy.deepcopy(load_profile('hsr'))
         test_profile = copy.deepcopy(load_profile('hsr-test'))
@@ -71,7 +84,7 @@ class PatchTests(unittest.TestCase):
             app, _ = self.fake_app(Path(tmp), profile)
             local = Path(tmp) / '.local' / test_profile['id']
             state = {'profile': test_profile['id'], 'app': str(app), 'status': 'installed'}
-            with patch.object(module, 'select_profile', return_value=profile), \
+            with patch.object(module, 'select_profile', side_effect=AssertionError('active profile already known')), \
                     patch.object(module, 'applied_profile', return_value=(test_profile, state, local, 'installed')), \
                     patch.object(module, 'restore') as restore, \
                     patch('sys.argv', ['patch.py', 'restore', '--app', str(app)]):

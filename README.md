@@ -69,7 +69,9 @@ selected profile. Test profiles require explicit selection with `--profile`.
 For a ZZZ or HSR update without a reviewed profile, `apply --profile zzz` or
 `apply --profile hsr` tries to find the required methods and input mappings
 automatically. ZZZ and HSR combine managed method lookup with native signatures.
-HSR also verifies the targets of calls before editing cursor and menu behavior. An ambiguous
+ZZZ follows register chains to recover device fields. HSR identifies input
+callbacks by managed name on newer builds and verifies the targets of calls
+before editing cursor and menu behavior. An ambiguous
 or missing match stops installation. Successful detection saves an exact-build
 profile under `.local/profiles/`, so status, update and restore keep working.
 Detection verifies the supported input ABI; gameplay on a new build still needs

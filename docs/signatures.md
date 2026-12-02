@@ -13,11 +13,13 @@ experimental platform/settings variants.
    backup when resolving an already patched build.
 2. Locate the metadata string pool using the mscorlib name sequence. Infer type
    and method strides and columns from token sequences, `<Module>` and `Locale`
-   type records, and `.ctor` and `GetText` method records. Check module namespaces
+   type records, and `.ctor` and `GetText` method records. Read each name through
+   the candidate record's string index so these names can move within the pool. Check module namespaces
    across assemblies to reject columns from adjacent rows. The parameter count
    uses a single byte, independent of the tag byte in the 3.4.0 layout.
 3. Resolve methods by namespace, class, name and parameter count. Locate the
-   corresponding native module registration. Verify candidate pointer tables
+   corresponding native module registration. If the binary repeats a DLL name,
+   check references to every copy. Verify candidate pointer tables
    with independent registration anchors and check that all required tokens
    lead to executable function entries. Accept only one set of addresses.
 4. Mask relocation operands in ARM64 signatures while preserving opcodes and
@@ -27,7 +29,9 @@ experimental platform/settings variants.
    was found and its implementation changed.
 5. Decode field offsets from named getters and static storage references. Check
    instruction forms, register chains, alignment and bounds. Mouse, Keyboard and
-   InputSystem must independently resolve the same static-storage pointer.
+   InputSystem must independently resolve the same static-storage pointer. Follow
+   the registers from the page address through both loads, including the slot
+   load displacement. Device getters must load the result into the return register.
    Distinguish VM addresses, file offsets and zero-filled writable data.
 6. Locate each byte edit inside its verified function. Validate its opcode mask,
    record the actual original bytes and calculate the PC predicate's return
@@ -58,13 +62,19 @@ with `search: true`, allowing its relevant instructions to move.
 After method lookup succeeds, `verify` checks a specific instruction sequence
 when the bridge requires it. `abi: callback` decodes the callback slot,
 checks writable storage, and verifies that the wrapper branches to the same
-register that received the function pointer. The pointer address can change.
+register that received the function pointer. The slot address and scratch
+registers can change. A registration anchor can use this same ABI check.
+Callback wrappers can load directly from an ADRP page, add a base displacement,
+or build a byte index with MOVZ and MOVK. The load and branch must use the
+decoded registers and preserve every incoming argument. ZZZ also uses the
+four-argument `NativeInputSystem.IOCTL` as an independent registration anchor
+for the time and event callbacks.
 Existing contracts with entry `pattern` and `mask` remain supported.
 
 ZZZ locates the obfuscated `InputSelector` and `SettingsCategoryFilter` through
 masked instruction sequences contained in Mach-O function boundaries. The
-selector requires its initial call and first tail branch to reach the same
-helper and its other tail branch to reach a distinct helper. Both helpers
+selector's initial call and first tail branch must reach the same helper.
+The other tail branch must reach a distinct helper. Both helpers
 must match the expected static-storage load and dereference sequence. The
 resolver follows the verified branches and requires both helpers to reference
 the same static storage as the input-device getters. The category filter
@@ -76,7 +86,9 @@ checks still apply. Metadata identity alone cannot establish field offsets or
 which branch implements a platform check. Ambiguous native tables stop lookup
 before subsequent implementation checks run.
 Failures are collected within each stage, including independent field
-extractions and patch sites. A failed stage prevents saving a generated profile.
+extractions and patch sites. A missing rule for a template address or field
+also stops resolution. The optional `ReadVector2` diagnostic is disabled on
+generated Input System profiles.
 
 ## Limits
 
@@ -102,6 +114,12 @@ scans and VM/file mappings. Optional fixture tests reconstruct both variants
 of each reviewed ZZZ build and compare every bridge address, field, byte edit
 and framework hash. Set `ZZZ_ORIGINAL_FRAMEWORK` and `ZZZ_METADATA` for 3.3.1,
 or `ZZZ_34_APP` to the unpatched 3.4.0 app bundle. These files must never be committed.
+Set `ZZZ_FRAMEWORKS` to a colon-separated list of original 3.3.0, 3.3.1 or
+3.4.0 framework paths to check the selector, its helpers and the manager field
+against each exact build without metadata. The 3.4.0 and HSR 4.7.0 fixture
+tests also simulate compiler changes in memory, move a ZZZ device field and
+swap HSR key callback slots. They require the resolver to recover the new
+values under an unknown version.
 
 ## HSR contract
 
@@ -111,18 +129,21 @@ for read-only detection. The unversioned `hsr` and `hsr-test` aliases also attem
 resolution when applying to an unknown version; explicit versioned IDs stay strict.
 
 For 4.7.0 and later candidates, the resolver locates the HSR metadata accessors
-with masked ARM64 signatures, follows their table references and decodes class
+from instructions inside each function, follows their table references and decodes class
 and method names from the MHY records. It follows the native method index to
 executable function entries, rejecting missing or ambiguous matches. The cursor
 and menu rules check the actual destination of the original call. The verified
 4.6.0 framework hash selects the earlier native-only rules.
 
 Callback slots are decoded from verified ADRP/ADD/LDR register chains and must
-land in writable data. Independent key wrappers must agree on the corresponding
-slot. UI scroll return PCs must follow BLR inside their matched functions. The
-mouse-processing call is encoded against the resolved ProcessMouseEvent function;
-the cursor-mode branch is encoded against its matched destination. No old call
-or branch displacement is carried into the new profile.
+land in writable data. On the managed path, the resolver finds the input wrappers
+by name regardless of their order in executable code. A one-argument wrapper
+must preserve x0. For each overloaded key getter, exactly one public wrapper
+must share the slot of its independently named integer getter. Each profile
+looks up its own patch methods and their call targets. The resolver distinguishes
+`GetMousePointerEventData` overloads by the verified scroll call site inside the
+function. UI scroll return PCs must follow BLR. The resolver encodes the
+mouse-processing call and cursor-mode branch using their resolved destinations.
 
 The legacy ABI and scroll scale remain the reviewed backend contract. Detection
 must stop on missing, ambiguous or changed instruction shapes; it does not prove
