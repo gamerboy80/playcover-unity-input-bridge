@@ -90,30 +90,9 @@ Close the target game before installation, update or restoration. Do not run
 overlapping installer operations or leave disassembly jobs running. Keep
 disassembly bounded to relevant address ranges.
 
-## Implemented profiles
+## Game profiles
 
-- ZZZ 3.3.0 uses the Unity Input System backend. Keyboard, mouse capture/look
-  and physical trackpad scrolling have been validated. Its app-level PC/settings
-  profile is experimental.
-- ZZZ 3.3.1 has separately verified native addresses and changed object fields.
-  Launch, device initialization and purchase-slider routing have been checked.
-  The category-filter correction restores keyboard binding labels and controls;
-  changed-binding persistence still needs verification. The automatic resolver reproduces both
-  reviewed 3.3.1 profiles; future versions are not automatically runtime validated.
-- ZZZ 3.4.0 is the default Unity Input System profile. The resolver reconstructs
-  both variants from the shuffled metadata layout and native selector signatures.
-  Gameplay input and in-game keybinding checks are pending.
-- HSR 4.6.0 uses the legacy Unity/InControl backend. Keyboard movement, mouse
-  capture/look, camera zoom, menu cursor visibility and menu scrolling have been
-  validated. Broader button coverage and the PC/settings profile remain
-  experimental. The HSR native signature contract reconstructs both 4.6.0
-  profiles; future builds require runtime verification.
-
-- Endfield 1.6.3 has an experimental Input System profile with keyboard-selection
-  and capability patches. Legacy-only builds failed physical gameplay tests;
-  the revised combined backend, inlined initialization fix and direct camera
-  forwarding have validated WASD, capture, mouse look and menu clicks.
-
-See [ZZZ analysis](docs/games/zzz.md), [HSR analysis](docs/games/hsr.md) and
-[Endfield analysis](docs/games/endfield.md) for
-build-specific details and remaining limitations.
+See the [supported builds table](README.md#supported-builds) for current profiles
+and validation status. Build-specific evidence lives in the
+[ZZZ](docs/games/zzz.md), [HSR](docs/games/hsr.md), and
+[Endfield](docs/games/endfield.md) analysis notes.
