@@ -9,8 +9,13 @@ Before changing address-dependent behavior, review the [README](README.md),
 
 ## Repository layout
 
-- `profiles/*.json`: game/build identity, original binary hash, named byte
-  patches, preferred VM addresses, object fields and validation status.
+- `profiles/*.json`: latest reviewed build for each game, including its test
+  variants. Profiles record exact binary hashes, byte edits, native addresses,
+  object fields and validation status.
+- `profiles/archive/`: older versioned profiles retained for older installs
+  and restoration. Archived profiles do not need routine updates. Update one
+  only when the task explicitly targets that build or requires a compatibility
+  fix to keep it usable.
 - `profiles.py`: profile validation and generation of
   `build/<profile-id>/Profile.h`.
 - `signatures.py`, `signatures/*.json`: metadata discovery, native signatures,

@@ -44,11 +44,11 @@ fail the installed-hash guard and must not be overwritten with an old backup.
 
 ## Profile format
 
-Copy the existing JSON to a **new** filename/ID such as `game-1.2.3-build2.json`.
-Do not create a supported profile with guessed addresses. Retain profiles for
-restoration and reproducibility. When retiring an explicitly test-only profile,
-preserve its `.local` backup in the archive. `profiles.py` validates the data;
-no third-party Python packages are required.
+Copy the existing JSON to a **new** filename/ID in `profiles/`, such as
+`game-1.2.3-build2.json`. Use verified addresses. Move superseded profiles,
+including test variants, to `profiles/archive/` with their existing IDs for
+restoration and reproducibility. Keep their backups under `.local/`.
+`profiles.py` validates the data using the Python standard library.
 
 | Field | Meaning |
 | --- | --- |

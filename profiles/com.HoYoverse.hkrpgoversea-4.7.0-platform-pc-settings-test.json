@@ -17,13 +17,6 @@
       "replacement": "69008052"
     },
     {
-      "name": "mobile-settings-gate-for-pc-platform",
-      "reason": "Experimental: AppUtils.IsMobilePlatform keeps its enum-2 branch and compares the other platform value against PC enum 3, allowing mobile-gated settings/UI paths while the app platform remains PC.",
-      "file_offset": "0x1110da0",
-      "expected": "1f050071",
-      "replacement": "1f0d0071"
-    },
-    {
       "name": "ui-mouse-input-enabled",
       "reason": "InControlInputModule.Process: allow the native mouse-processing path to run when the touch-only enable flag is clear.",
       "file_offset": "0xc9d141c",

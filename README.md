@@ -14,9 +14,9 @@ included or distributed.
 | Game | Profile | Backend | Status |
 | --- | --- | --- | --- |
 | Zenless Zone Zero 3.4.0 | [`zzz`](profiles/com.HoYoverse.Nap-3.4.0.json) | Unity Input System | Launch verified. Gameplay checks pending. |
-| Zenless Zone Zero 3.4.0 | [`zzz-test`](profiles/com.HoYoverse.Nap-3.4.0-platform-pc-settings-test.json) | Unity Input System | Experimental app-platform and mobile-settings profile. Runtime checks pending. |
+| Zenless Zone Zero 3.4.0 | [`zzz-test`](profiles/com.HoYoverse.Nap-3.4.0-platform-pc-settings-test.json) | Unity Input System | Test profile with the game's native graphics menu. PC graphics menu unavailable in testing. |
 | Honkai: Star Rail 4.7.0 | [`hsr`](profiles/com.HoYoverse.hkrpgoversea-4.7.0.json) | Unity legacy input / InControl | Static verification complete, gameplay verification pending |
-| Honkai: Star Rail 4.7.0 | [`hsr-test`](profiles/com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test.json) | Unity legacy input / InControl | Experimental app-platform and mobile-settings profile |
+| Honkai: Star Rail 4.7.0 | [`hsr-test`](profiles/com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test.json) | Unity legacy input / InControl | Experimental PC app platform and graphics menu. Runtime checks pending. |
 | Arknights: Endfield 1.6.3 | [`com.gryphline.endfield.ios-1.6.3`](profiles/com.gryphline.endfield.ios-1.6.3.json) | Unity Input System + legacy input | Experimental; WASD, capture, mouse look and menu clicks validated |
 
 Test-only profiles require explicit selection and are excluded from automatic
@@ -24,8 +24,9 @@ app matching. Validation applies only to the listed binary versions. See
 [ZZZ analysis](docs/games/zzz.md) and [HSR analysis](docs/games/hsr.md) for details and
 remaining limitations.
 
-The ZZZ 3.3.0, ZZZ 3.3.1 and HSR 4.6.0 profiles remain available by their full IDs
-for older installations and restoration.
+The [profile archive](profiles/archive/) contains ZZZ 3.3.0, ZZZ 3.3.1 and HSR
+4.6.0, including their test variants. Existing profile IDs still work for
+older installations and restoration.
 
 ## Requirements
 

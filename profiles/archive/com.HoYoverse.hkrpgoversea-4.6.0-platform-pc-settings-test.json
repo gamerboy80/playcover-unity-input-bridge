@@ -17,13 +17,6 @@
       "replacement": "6a008052"
     },
     {
-      "name": "mobile-settings-gate-for-pc-platform",
-      "reason": "Experimental: AppUtils.IsMobilePlatform keeps its enum-2 branch and compares the other platform value against PC enum 3, allowing mobile-gated settings/UI paths while the app platform remains PC.",
-      "file_offset": "0xf2b1c0",
-      "expected": "1f050071",
-      "replacement": "1f0d0071"
-    },
-    {
       "name": "ui-mouse-input-enabled",
       "reason": "InControlInputModule.Process: allow the native mouse-processing path to run when the touch-only enable flag is clear.",
       "file_offset": "0xc1c3398",
@@ -68,8 +61,8 @@
     "scroll_units_per_step": 120
   },
   "validation": {
-    "keyboard_mouse": "Experimental; the global app platform remains PC, while AppUtils.IsMobilePlatform also returns true for PC enum 3. Broader call sites may change.",
-    "trackpad": "Experimental; graphics options and backdrop are visually restored. This variant adds the tested InControl mouse-processing route for settings UI; physical scroll behavior still needs confirmation.",
+    "keyboard_mouse": "PC platform selection previously showed Resolution and Graphics Quality. Menu interaction with the PC predicate and InControl mouse routing combined needs runtime validation.",
+    "trackpad": "Physical scrolling in the PC graphics menu needs verification.",
     "evidence": "docs/games/hsr.md"
   },
   "test_only": true

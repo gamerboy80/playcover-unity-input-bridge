@@ -513,13 +513,13 @@
       "replacement": "60008052",
       "expected_mask": "ff03c0ff"
     },
-    "app-mobile-graphics-settings": {
+    "app-disable-mobile-platform": {
       "pattern": "0900805200696938fd7b42a9f44f41a9f657c3a8c0035fd6",
       "mask": "1f00e0ff1ffcffffffffffffffffffffffffffffffffffff",
       "function": "AppMobile",
       "offset": 4,
       "expected": "00696938",
-      "replacement": "20008052",
+      "replacement": "00008052",
       "expected_mask": "1ffcffff"
     },
     "app-pc-platform-path": {

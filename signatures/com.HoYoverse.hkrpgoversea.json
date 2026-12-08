@@ -136,10 +136,6 @@
       "pattern": "f44fbea9fd7b01a9fd030091c08685520001a07200000094000000351400009094020091800240f908004039080000340000009400000034080f86524800a072",
       "mask": "ffffffffffffffffff03c0ffffffffffffffffff000000fc1f0000ff1f00009fff03c0ffff03c0ffff03c0ff1f0000ff000000fc1f0000ffffffffffffffffff"
     },
-    "mobile-settings-gate-for-pc-platformFunction": {
-      "pattern": "f44fbea9fd7b01a9fd030091208585520001a07200000094000000351400009094020091800240f90800403908000034130000907302009188648b52686a68b8",
-      "mask": "ffffffffffffffffff03c0ffffffffffffffffff000000fc1f0000ff1f00009fff03c0ffff03c0ffff03c0ff1f0000ff1f00009fff03c0ffffffffffffffffff"
-    },
     "ProcessMouseEvent": {
       "pattern": "0100805200000014ff8301d1fa6701a9f85f02a9f65703a9f44f04a9fd7b05a9fd030091f30301aaf40300aa080000900801009129e68a520869693808000036",
       "mask": "ffffffff000000fcffffffffffffffffffffffffffffffffffffffffffffffffff03c0ffffffffffffffffff1f00009fff03c0ffffffffffffffffff1f00f8ff"
@@ -391,15 +387,6 @@
       "expected": "2a008052",
       "replacement": "6a008052",
       "expected_mask": "ffffffff"
-    },
-    "mobile-settings-gate-for-pc-platform": {
-      "pattern": "0800003488648b52686a68b81f050071e0179f1afd7b41a9f44fc2a8c0035fd6",
-      "mask": "1f0000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-      "function": "mobile-settings-gate-for-pc-platformFunction",
-      "offset": 12,
-      "expected": "1f050071",
-      "replacement": "1f0d0071",
-      "expected_mask": "ffffffff"
     }
   },
   "managed": {
@@ -490,7 +477,7 @@
         "class": "AppUtils",
         "method": "InitPlatformType"
       },
-      "mobile-settings-gate-for-pc-platformFunction": {
+      "MobilePlatform": {
         "class": "AppUtils",
         "method": "get_IsMobilePlatform"
       },
@@ -649,7 +636,7 @@
         "replacement": "1f2003d5",
         "expected_mask": "1f00f8ff",
         "call_at": 0,
-        "calls": "mobile-settings-gate-for-pc-platformFunction"
+        "calls": "MobilePlatform"
       },
       "cursor-hide-mobile-gate": {
         "pattern": "0000009400000037",
@@ -660,7 +647,7 @@
         "replacement": "1f2003d5",
         "expected_mask": "1f00f8ff",
         "call_at": 0,
-        "calls": "mobile-settings-gate-for-pc-platformFunction"
+        "calls": "MobilePlatform"
       },
       "menu-force-cursor-mobile-gate": {
         "pattern": "0000009400000037",
@@ -671,7 +658,7 @@
         "replacement": "1f2003d5",
         "expected_mask": "1f00f8ff",
         "call_at": 0,
-        "calls": "mobile-settings-gate-for-pc-platformFunction"
+        "calls": "MobilePlatform"
       },
       "sdk-force-cursor-mobile-gate": {
         "pattern": "0000009400000037",
@@ -682,7 +669,7 @@
         "replacement": "1f2003d5",
         "expected_mask": "1f00f8ff",
         "call_at": 0,
-        "calls": "mobile-settings-gate-for-pc-platformFunction"
+        "calls": "MobilePlatform"
       },
       "cursor-mode-mobile-gate": {
         "pattern": "0000009400000036",
@@ -697,7 +684,7 @@
           "mask": "ff03c0ffffffffffffffffffffffffffffffffff"
         },
         "call_at": 0,
-        "calls": "mobile-settings-gate-for-pc-platformFunction"
+        "calls": "MobilePlatform"
       },
       "ui-mouse-input-enabled": {
         "pattern": "680240391f05007101000054e00313aa00000094",
@@ -729,15 +716,6 @@
         "offset": 8,
         "expected": "29008052",
         "replacement": "69008052",
-        "expected_mask": "ffffffff"
-      },
-      "mobile-settings-gate-for-pc-platform": {
-        "pattern": "08000034880240b91f050071e0179f1afd7b41a9f44fc2a8c0035fd6",
-        "mask": "1f0000ffff03c0ffffffffffffffffffffffffffffffffffffffffff",
-        "function": "mobile-settings-gate-for-pc-platformFunction",
-        "offset": 8,
-        "expected": "1f050071",
-        "replacement": "1f0d0071",
         "expected_mask": "ffffffff"
       }
     }

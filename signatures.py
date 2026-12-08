@@ -726,9 +726,11 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
     image = Image(binary)
     require(contract.get('metadata', 'zzz') in ('zzz', 'none'), 'Unsupported metadata resolution mode')
     metadata = Metadata(metadata_bytes) if contract.get('metadata', 'zzz') == 'zzz' else None
-    function_rules = {name: rule for name, rule in contract['functions'].items()
-                      if not rule.get('test_only') or template.get('test_only')}
     patch_rules = contract['patches']
+    patch_functions = {patch_rules[edit['name']]['function'] for edit in template['patches']
+                       if edit['name'] in patch_rules}
+    function_rules = {name: rule for name, rule in contract['functions'].items()
+                      if not rule.get('test_only') or (template.get('test_only') and name in patch_functions)}
     framework_hash = hashlib.sha256(binary).hexdigest()
     managed = contract.get('managed')
     if managed and framework_hash != managed['legacy_sha256']:

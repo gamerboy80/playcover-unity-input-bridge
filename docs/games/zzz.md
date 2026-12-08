@@ -9,15 +9,24 @@ SHA-256 `94d129d49660082439700af75325ec325074bafb90b945afb5b640e327fe36c2`.
 | --- | --- | --- | --- |
 | Input selector | `0x10f7dcd0` | `0x10f7dcd0` | Return PC input-layout enum 2. |
 | Settings category filter | `0x1089cdec` | `0x1089ce6c` | Retain keyboard binding category 8 on mobile settings paths. |
-| `AppUtils.GetApplicationPlatform` | `0xf65244` | `0xf652dc` | Return app-platform enum 3. |
-| `AppUtils.IsMobilePlatform` | `0xf653fc` | `0xf65498` | Return true for app-level mobile settings gates. |
-| `AppUtils.IsPCPlatform` | `0xf65bf0` | `0xf65c88` | Return true for app-level PC behavior. |
 
-The experimental `zzz-test` profile adds the three AppUtils edits to the
-regular profile. The PC predicate's app branch uses `ldr x0, [x21, x8]`.
-Its patched branch reaches the verified epilogue. The selector's helpers
-at `0x10f7dbc8` and `0x10f7dac0` both reference the static pointer slot at
-`0x1cd505f8`, which also matches the device getters.
+The input selector's helpers at `0x10f7dbc8` and `0x10f7dac0` both reference
+the static pointer slot at `0x1cd505f8`, which also matches the device getters.
+
+### PC graphics menu
+
+`UIGeneralSettingsWidgetController.IFPPOFBCCHB` calls the settings lookup at
+`0x1089ba14`, whose platform-specific row lookup uses
+`FNHGJGNGLIG.PGGFEHFLHHF` at `0x1089af88`. The registry initializer at
+`0x1089ac2c` maps WindowsPlayer (2) and WindowsEditor (7) to settings group
+1, and iPhonePlayer (8) to group 2. `AppUtils.ResetUnityPlatformValues`
+independently uses values 2 and 7 for its PC predicate.
+
+The game hides a setting category when the row lookup returns null or an
+empty list (`0x1089b574`–`0x1089b584`). Forcing WindowsPlayer at
+`0x1089b080` hid the Graphics tab on PlayCover. The iOS build needs a usable
+Windows row list before that route can expose a PC menu. Both current profiles
+use the original platform lookup to keep the native Graphics tab available.
 
 | Field | 3.4.0 offset |
 | --- | --- |
@@ -79,9 +88,9 @@ resolver contract. Mouse state remains 49 bytes and keyboard state 14 bytes.
 
 Both variants use native menu buttons. Uncaptured menu down/drag/up events have
 one native route; captured gameplay buttons still use the bridge. This resolved
-the reported purchase quantity slider snapping back. Live launch, world entry,
-Mouse/Keyboard creation and graphics/sound settings were checked. Dedicated
-physical trackpad and broader gameplay regression checks remain pending.
+the reported purchase quantity slider snapping back. Live launch, world entry and Mouse/Keyboard creation were checked before the
+PC graphics menu change. The PC menu, physical trackpad and broader gameplay
+regression checks remain pending.
 
 ### Embedded browser text input
 
@@ -123,16 +132,16 @@ include the correction, with metadata/signature resolution for future builds.
 
 The active new configuration path (`0xd9a8cc0`) calls this filter before passing
 category records to the registry. Live checks confirmed category 8 is retained
-on values 2 and 3, the checked other filters remain intact, and the test-profile
-bindings page renders Interact, WASD and camera labels with their controls.
-Clicking a binding enters the game's key-change monitoring mode. Saving and
-persisting a changed binding has not yet been tested.
+on values 2 and 3. Before switching the test profile to PC graphics, the
+bindings page rendered Interact, WASD and camera labels, and clicking a binding
+entered key-change monitoring. Opening, editing and saving bindings in the new
+configuration still need verification.
 
 Earlier attempts to register version-zero records and bypass initializer hotfixes
 did not help and were removed. A direct call of the compiled initializer left
 its count at 132, which led upstream to the category exclusion.
 
-## App-level PC platform and mobile settings test
+## Archived app-level platform experiment
 
 `com.HoYoverse.Nap-3.3.0-platform-pc-settings-test` is an explicit test profile.
 It replaces the earlier Unity RuntimePlatform experiment, which stalled config
@@ -148,19 +157,18 @@ app-platform branch reads app-specific state. The test changes one return
 instruction in each app branch:
 
 - `GetApplicationPlatform(true)` returns PC enum `3`. This enum value is
-  confirmed for the shared Hoyo AppUtils platform type by HSR 4.6 analysis; its
-  ZZZ use remains a test assumption.
-- `IsMobilePlatform(true)` returns true, keeping mobile-gated graphics and
-  settings options available.
+  inferred from HSR 4.6 during the experiment. The ZZZ 3.4.0 settings registry
+  uses its own mapping described above.
+- `IsMobilePlatform(true)` returns false on its app-platform branch. The
+  original instruction reads a cached mobile flag independently of the platform
+  enum getter. The patch sets w0 to zero before the existing epilogue.
 - `IsPCPlatform(true)` returns true, enabling app-level PC behavior.
 - Unity platform queries (`false` selector) remain untouched. The existing ZZZ
   PC input selector and Input System bridge are retained.
 
 The HSR test needed edits to its legacy `InControlInputModule.Process` path.
 ZZZ uses the Input System bridge already tested for keyboard, mouse and physical
-trackpad input, so no HSR-specific UI dispatch edit is included. If PC-mode
-settings still break, the next test should target the affected settings path
-with an additional exact-build predicate or UI edit.
+trackpad input.
 
 Build and install this experiment explicitly, after restoring any current ZZZ
 profile:

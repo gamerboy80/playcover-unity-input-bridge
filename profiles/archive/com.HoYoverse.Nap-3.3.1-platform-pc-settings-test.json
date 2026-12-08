@@ -24,11 +24,11 @@
       "replacement": "60008052"
     },
     {
-      "name": "app-mobile-graphics-settings",
-      "reason": "AppUtils.IsMobilePlatform(app-platform branch): keep mobile-gated graphics and settings paths available. The separate Unity-mobile query remains unchanged.",
+      "name": "app-disable-mobile-platform",
+      "reason": "AppUtils.IsMobilePlatform(app-platform branch): return false so the PC platform can select its settings paths.",
       "file_offset": "0x1012248",
       "expected": "00696938",
-      "replacement": "20008052"
+      "replacement": "00008052"
     },
     {
       "name": "app-pc-platform-path",
@@ -81,7 +81,7 @@
     "native_menu_buttons": true
   },
   "validation": {
-    "keyboard_mouse": "3.3.1 methods, fields and live device initialization verified. Native menu button routing fixes the reported purchase quantity-slider snap-back. Category-filter correction restores binding labels and controls; the editor opens in a live test-profile launch. Saving and persisting a changed binding has not been tested.",
+    "keyboard_mouse": "3.3.1 methods, fields, live device initialization and native quantity-slider routing verified. The PC graphics menu and keybinding editor need runtime validation with the app-level PC overrides.",
     "trackpad": "Shared wheel conversion and momentum filter retained. Dedicated physical 3.3.1 trackpad regression check pending.",
     "evidence": "docs/games/zzz.md"
   },

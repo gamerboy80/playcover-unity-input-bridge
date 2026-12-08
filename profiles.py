@@ -6,6 +6,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parent
+PROFILE_DIRECTORIES = ('profiles', 'profiles/archive', '.local/profiles')
 DEFAULT_PROFILE = 'com.HoYoverse.Nap-3.4.0'
 PROFILE_ALIASES = {
     'zzz': DEFAULT_PROFILE,
@@ -148,9 +149,10 @@ def load_profile(profile_id=DEFAULT_PROFILE):
     profile_id = PROFILE_ALIASES.get(profile_id, profile_id)
     require(isinstance(profile_id, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', profile_id),
             'Invalid profile ID. Use only letters, numbers, periods, underscores or hyphens.')
-    path = ROOT / 'profiles' / (profile_id + '.json')
-    if not path.exists():
-        path = ROOT / '.local' / 'profiles' / (profile_id + '.json')
+    for directory in PROFILE_DIRECTORIES:
+        path = ROOT / directory / (profile_id + '.json')
+        if path.exists():
+            break
     try:
         data = json.loads(path.read_text())
     except FileNotFoundError as error:
@@ -187,7 +189,7 @@ def select_profile(info, profile_id=None):
                if p.get('test_only', False) == test_only and match_app(p, info)]
     reviewed = [p for p in matches if not p.get('resolution')]
     matches = reviewed or matches
-    if not reviewed and len(matches) > 1:
+    if not reviewed and matches and (test_only or len(matches) > 1):
         contract = ROOT / 'signatures' / (info.get('CFBundleIdentifier', '') + '.json')
         if contract.is_file():
             expected = hashlib.sha256(json.dumps(json.loads(contract.read_text()), sort_keys=True).encode()).hexdigest()
@@ -201,8 +203,9 @@ def select_profile(info, profile_id=None):
 
 def profile_paths(root=None):
     root = ROOT if root is None else root
-    paths = list((root / 'profiles').glob('*.json')) + list((root / '.local' / 'profiles').glob('*.json'))
-    require(len({p.stem for p in paths}) == len(paths), 'A generated profile conflicts with a repository profile. Keep the saved backup and inspect .local/profiles.')
+    paths = [path for directory in PROFILE_DIRECTORIES for path in (root / directory).glob('*.json')]
+    require(len({p.stem for p in paths}) == len(paths),
+            'Duplicate profile IDs. Keep saved backups and inspect profiles, profiles/archive and .local/profiles.')
     return sorted(paths)
 
 
@@ -213,7 +216,7 @@ def instruction_patches(profile):
 
 def generate_header(profile):
     bridge = profile['bridge']
-    lines = ['// Generated from profiles/' + profile['id'] + '.json; do not edit.', '#pragma once']
+    lines = ['// Generated from ' + profile['id'] + '.json; do not edit.', '#pragma once']
     for name, value in (('ProfileID', profile['id']), ('BundleID', profile['bundle_id']),
                         ('Version', profile['version']), ('ImageSuffix', bridge['image_suffix'])):
         lines.append(f'#define Game{name} {json.dumps(value)}')

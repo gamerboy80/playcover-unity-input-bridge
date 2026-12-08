@@ -17,27 +17,6 @@
       "replacement": "40008052c0035fd6"
     },
     {
-      "name": "app-platform-pc-enum",
-      "reason": "AppUtils.GetApplicationPlatform(app-platform branch): return Hoyo AppUtils PC enum 3. The Unity-platform branch remains unchanged.",
-      "file_offset": "0xf652dc",
-      "expected": "00e176b9",
-      "replacement": "60008052"
-    },
-    {
-      "name": "app-mobile-graphics-settings",
-      "reason": "AppUtils.IsMobilePlatform(app-platform branch): keep mobile-gated graphics and settings paths available. The separate Unity-mobile query remains unchanged.",
-      "file_offset": "0xf65498",
-      "expected": "00696938",
-      "replacement": "20008052"
-    },
-    {
-      "name": "app-pc-platform-path",
-      "reason": "AppUtils.IsPCPlatform(app-platform branch): select PC-specific app behavior while leaving its Unity-platform query unchanged.",
-      "file_offset": "0xf65c88",
-      "expected": "a9d886520f000014",
-      "replacement": "2000805211000014"
-    },
-    {
       "name": "keyboard-settings-category",
       "reason": "Retain keyboard binding category 8 in the mobile settings registry while preserving all other platform filters.",
       "file_offset": "0x1089ce6c",
@@ -81,7 +60,7 @@
     "native_menu_buttons": true
   },
   "validation": {
-    "keyboard_mouse": "Native method addresses, object fields and bridge layout verified statically. Physical keyboard, mouse and keybinding checks pending.",
+    "keyboard_mouse": "Native method addresses and object fields verified statically. The profile uses the game's original graphics settings selection. Physical input and keybinding checks pending.",
     "trackpad": "Physical trackpad scrolling verification pending on this build.",
     "evidence": "docs/games/zzz.md"
   },

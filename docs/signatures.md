@@ -33,9 +33,9 @@ experimental platform/settings variants.
    the registers from the page address through both loads, including the slot
    load displacement. Device getters must load the result into the return register.
    Distinguish VM addresses, file offsets and zero-filled writable data.
-6. Locate each byte edit inside its verified function. Validate its opcode mask,
-   record the actual original bytes and calculate the PC predicate's return
-   branch from its verified epilogue. Preserve the Unity predicate branch.
+6. Locate each byte edit inside its verified function. Validate its opcode mask
+   and record the actual original bytes. Where a patch redirects a branch,
+   calculate its destination from the verified target instructions.
 7. Save the resolved profile, framework SHA-256, metadata SHA-256, contract ID,
    method addresses and extraction evidence before installation. Standard backup,
    signing, independent-file-change and restore checks still apply.
@@ -43,13 +43,15 @@ experimental platform/settings variants.
 The contract lives in `signatures/com.HoYoverse.Nap.json`. It contains authored
 method identities and instruction signatures, not game binaries or metadata
 dumps. The same resolver produces the regular and experimental profile edits.
-The regular profile resolves only the methods it needs, so changes to the
-experimental platform queries do not block regular detection. The resolver
-extracts the state block offset from the verified getter and checks its range
-and alignment. It also checks the input selector edit at the function entry.
+The resolver checks test-only functions when the selected test profile uses
+their patches. It extracts the state block offset from the verified getter,
+checks its range and alignment, and verifies the input selector edit at the
+function entry.
 Local profile IDs include the game version, variant and a signature-contract digest
 (`-auto-<digest>` or `-platform-pc-settings-auto-<digest>-test`). This keeps
 contract revisions separate without overwriting previously resolved profiles.
+Test aliases use generated profiles from the current contract. Older generated
+profiles remain available by full ID and for restoring active installs.
 Generated profiles stay outside tracked source.
 
 ## Contract rules

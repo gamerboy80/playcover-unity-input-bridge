@@ -11,7 +11,7 @@ from profiles import ROOT, generate_header, load_profile, validate, select_profi
 
 class ProfileTests(unittest.TestCase):
     def test_all_profiles_validate_and_generate_named_constants(self):
-        for path in (ROOT / 'profiles').glob('*.json'):
+        for path in (ROOT / 'profiles').rglob('*.json'):
             with self.subTest(profile=path.stem):
                 profile = load_profile(path.stem)
                 header = generate_header(profile)
@@ -55,6 +55,23 @@ class ProfileTests(unittest.TestCase):
             profile['bridge']['scroll_units_per_step']=value
             with self.assertRaisesRegex(RuntimeError, 'scroll units'):
                 validate(profile, profile['id'])
+
+    def test_test_alias_skips_a_single_stale_generated_profile(self):
+        template = load_profile('zzz-test')
+        generated = dict(template, id='generated-test', version='99.0',
+                         resolution={'contract_sha256': '0' * 64})
+        info = {'CFBundleIdentifier': generated['bundle_id'],
+                'CFBundleShortVersionString': generated['version'],
+                'CFBundleExecutable': generated['executable']}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(module, 'ROOT', Path(tmp)):
+            for directory in ('profiles', 'signatures', '.local/profiles'):
+                (Path(tmp) / directory).mkdir(parents=True)
+            (Path(tmp) / 'profiles' / (template['id'] + '.json')).write_text(json.dumps(template))
+            (Path(tmp) / 'signatures' / (template['bundle_id'] + '.json')).write_text('{}')
+            (Path(tmp) / '.local/profiles/generated-test.json').write_text(json.dumps(generated))
+            with self.assertRaises(module.NoMatchingProfile):
+                select_profile(info, 'zzz-test')
+            self.assertEqual(select_profile(info, 'generated-test'), generated)
 
     def test_separate_type_statics_require_the_complete_layout(self):
         profile=copy.deepcopy(load_profile('endfield'))

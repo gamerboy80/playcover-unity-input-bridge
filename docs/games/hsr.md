@@ -17,9 +17,9 @@ state read. `InControlInputModule.Process` calls `ProcessTouchEvents` at
 `0xc9d2ffc`, which supplies its own argument and tail calls the other overload.
 The UI and Unity scroll return PCs are `0xf1bcb78` and `0xf16d008`.
 
-The test profile writes enum 3 at `0x1111178` and changes the secondary
-mobile predicate comparison at `0x1110da0`. Both profiles apply the same
-menu input edits.
+The test profile writes PC enum 3 at `0x1111178`. The native mobile
+predicate comparison at `0x1110da0` tests against enum 1 after the enum 2
+branch, so it excludes PC. Both profiles apply the same menu input edits.
 
 The 4.7.0 managed method table maps `Input.GetKeyInt` to `0xf16cc9c`
 and the two `Input.GetKey` overloads to `0xf16ce64` and `0xf16ce74`.
@@ -170,32 +170,16 @@ frame without consuming or rescaling each other's state. Runtime startup now log
 is active. Physical testing on 2026-11-01 confirmed reasonable menu speed and
 working camera zoom.
 
-## PC platform with settings compatibility test
+## PC platform and graphics menu
 
-`com.HoYoverse.hkrpgoversea-4.6.0-platform-pc-settings-test` maps the iOS/macOS
-branch to app platform enum `3` at `0xf2b5a4`, then adds one four-byte edit inside
-`AppUtils.IsMobilePlatform` at `0xf2b1c0`: its secondary comparison changes from
-enum `1` to enum `3`. The method's earlier branch still accepts enum `2`; this lets
-the PC value pass the mobile predicate while `AppUtils.IsWindowsPlatform()` also
-recognizes enum `3` as PC. That PC value is confirmed by the direct `== 3` check in
-`IsWindowsPlatform`, not inferred from the two mobile values. Enum value `0` is
-representable as the default underlying value; the inspected predicate does not
-classify it as mobile. The earlier one-edit PC test, now retired, made the mobile
-predicate false and left only Resolution and Graphics Quality visible.
-
-This is the smallest settings compatibility experiment identified so far. It
-keeps the PC platform identity, but `IsMobilePlatform` has callers outside
-Settings too. On its first runtime launch, the Graphics Settings page showed
-the extended quality options and the dimmed backdrop that were missing in the
-PC-only test. That first launch still did not scroll the list: this variant had
-omitted the two settings UI call-site edits present in the working mobile-platform
-profile. It now also clears the touch-only guard and redirects
-`InControlInputModule.Process` to its existing `ProcessMouseEvent` path. This
-keeps the change scoped to settings pointer processing and uses the path already
-confirmed in the mobile profile. In the revised PC build, injected wheel input
-moved the Graphics list in both directions. Physical trackpad scrolling,
-dropdown interaction, and other settings tabs remain unverified. The
-profile remains test-only and excluded from automatic selection.
+The 4.6.0 test profile maps the iOS/macOS branch to app platform enum `3`
+at `0xf2b5a4`. `AppUtils.IsWindowsPlatform` recognizes enum `3`, and the
+native `AppUtils.IsMobilePlatform` comparisons accept enums `1` and `2`.
+A prior 4.6.0 run with this platform selection showed only Resolution and
+Graphics Quality. The test profile also clears the touch-only guard and
+redirects `InControlInputModule.Process` to its existing `ProcessMouseEvent`
+path for pointer and scroll handling. The PC graphics menu and mouse routing
+still need to be tested together. The profile requires explicit selection.
 
 ## Automatic signature resolution
 
