@@ -40,6 +40,67 @@ class RecoveryTests(unittest.TestCase):
     def install(self):
         module.install(self.app, self.profile, self.local)
 
+    def test_reinstall_detected_from_live_files_and_reapplied(self):
+        main = self.app / self.profile['executable']
+        main.write_bytes(fixtures.PatchTests().signed_executable(b'first signature'))
+        clean = self.root / 'clean.app'
+        fixtures.shutil.copytree(self.app, clean)
+        self.install()
+        fixtures.shutil.rmtree(self.app)
+        clean.rename(self.app)
+        main.write_bytes(fixtures.PatchTests().signed_executable(b'new PlayCover signature'))
+        (self.app / '_CodeSignature/CodeResources').write_bytes(b'new seal')
+        info = module.read_app_info(self.app)
+        path = self.root / 'profiles' / (self.profile['id'] + '.json')
+        with patch.object(module, 'profile_paths', return_value=[path]), \
+                patch.object(module, 'load_profile', return_value=self.profile), \
+                patch.object(module, 'select_profile', return_value=self.profile), \
+                patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as verify:
+            clean_main = main.read_bytes()
+            changed = bytearray(clean_main)
+            changed[600] ^= 1
+            main.write_bytes(changed)
+            self.assertEqual(module.applied_profile(self.app, info)[3], 'changed')
+            main.write_bytes(clean_main)
+            verify.return_value.returncode = 1
+            self.assertEqual(module.applied_profile(self.app, info)[3], 'changed')
+            verify.return_value.returncode = 0
+            with patch.object(module.bridge_registry, 'load', side_effect=AssertionError), \
+                    patch('sys.argv', ['patch.py', 'status', '--app', str(self.app), '--json']), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                module.main()
+                self.assertEqual(json.loads(out.getvalue())['status'], 'unpatched')
+            with patch('sys.argv', ['patch.py', 'restore', '--profile', self.profile['id'], '--app', str(self.app)]):
+                with self.assertRaisesRegex(RuntimeError, 'No patched profile'):
+                    module.main()
+            self.install()
+            module.check_installed(self.app, self.state(), self.profile)
+            module.restore(self.app, self.state(), self.profile, self.local)
+            self.assertEqual(module.executable_content(main.read_bytes()), module.executable_content(clean_main))
+            self.assertFalse((self.app / module.LIBRARY).exists())
+
+    def test_reinstall_then_apply_another_variant(self):
+        other = dict(self.profile, id=self.profile['id'] + '-other', test_only=True)
+        profiles = {p['id']: p for p in (self.profile, other)}
+        paths = [self.root / (name + '.json') for name in profiles]
+        other_bridge = self.root / 'build' / other['id'] / self.bridge.name
+        other_bridge.parent.mkdir()
+        other_bridge.write_bytes(b'other bridge')
+        info = module.read_app_info(self.app)
+        clean = self.root / 'original.app'
+        fixtures.shutil.copytree(self.app, clean)
+        with patch.object(module, 'profile_paths', return_value=paths), \
+                patch.object(module, 'load_profile', side_effect=profiles.__getitem__), \
+                patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+            self.install()
+            (self.app / module.LIBRARY).unlink()
+            self.assertEqual(module.applied_profile(self.app, info)[3], 'changed')
+            fixtures.shutil.copytree(clean, self.app, dirs_exist_ok=True)
+            module.install(self.app, other, self.local.parent / other['id'])
+            active = module.applied_profile(self.app, info)
+            self.assertEqual(active[0]['id'], other['id'])
+            self.assertEqual(active[3], 'installed')
+
     def test_confirmed_profile_switch_restores_then_installs_and_can_switch_back(self):
         requested = copy.deepcopy(self.profile)
         requested['id'] += '-switch-test'

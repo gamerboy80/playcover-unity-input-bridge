@@ -16,7 +16,7 @@ from profiles import (AUTO_ALIASES, DEFAULT_PROFILE, PROFILE_ALIASES, NoMatching
                       load_profile, match_app, require, select_profile, profile_paths)
 import bridge_registry
 import backups
-from macho import add_dylib, has_dylib, executable_content
+from macho import add_dylib, has_dylib, executable_content, remove_dylib
 
 ROOT = Path(__file__).resolve().parent
 LIBRARY = 'Frameworks/NativeInputBridge.dylib'
@@ -332,6 +332,30 @@ def check_installed(app, state, profile):
                 f'A game file changed after patching. It may be from a game update; no files were changed.')
 
 
+def original_executable(app, profile, state, local):
+    main = profile['executable']
+    expected = state['original'].get(main)
+    live = bytearray((app / main).read_bytes())
+    if hashlib.sha256(live).hexdigest() == expected:
+        signatures = {p: h for p, h in state['original'].items() if '_CodeSignature/' in p}
+        if not signatures or signature_hashes(app, profile) == signatures:
+            return True
+    backup = local / 'original' / main
+    if not backup.is_file() or digest(backup) != expected:
+        return False
+    original = bytearray(backup.read_bytes())
+    # Metal may have been installed or removed since this backup was made.
+    try:
+        for executable in (live, original):
+            remove_dylib(executable, bridge_registry.OWNERS['zzmi-metal'], required=False)
+        if executable_content(live) != executable_content(original):
+            return False
+    except RuntimeError:
+        return False
+    return subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(app)],
+                          capture_output=True).returncode == 0
+
+
 def applied_profile(app, info):
     applied = []
     changed = []
@@ -349,18 +373,24 @@ def applied_profile(app, info):
         if state.get('status') in ('prepared', 'restoring'):
             changed.append((profile, state, local, state['status']))
         elif state.get('status') == 'installed':
+            binary, _, main = app_paths(profile)
+            if not (app / LIBRARY).exists():
+                if ((app / main).is_file() and os.access(app / main, os.X_OK) and
+                        (app / binary).is_file() and digest(app / binary) == profile['original_sha256'] and
+                        original_executable(app, profile, state, local)):
+                    continue
+                changed.append((profile, state, local, 'changed'))
+                continue
             try:
                 check_installed(app, state, profile)
             except RuntimeError:
-                original = state.get('original', {})
-                restored = (bool(original) and
-                            all((app / relative).is_file() and digest(app / relative) == expected
-                                for relative, expected in original.items()) and
-                            not (app / LIBRARY).exists())
-                if not restored:
-                    changed.append((profile, state, local, 'changed'))
+                changed.append((profile, state, local, 'changed'))
             else:
                 applied.append((profile, state, local, 'installed'))
+    # Reinstalling and choosing another variant can leave a stale installed record.
+    # Only a fully verified install supersedes it. Interrupted writes still block.
+    if applied:
+        changed = [entry for entry in changed if entry[3] != 'changed']
     matches = applied + changed
     require(len(matches) <= 1,
             'More than one profile matches the game files. No changes were made; inspect the saved profile folders under .local before continuing.')
@@ -516,14 +546,20 @@ def install(app, profile, local):
             return
         restore(app, active_state, active_profile, active_local)
 
+    require(digest(app / BINARY) == profile['original_sha256'],
+            'These game files do not match the selected profile. Restore the original game files or choose a profile for this exact version.')
+    require(not (app / LIBRARY).exists(),
+            'An input bridge is already present in this app. Run status or restore before installing again.')
     try:
-        registry = bridge_registry.load(app, profile['bundle_id'], profile['version'], MAIN)
+        registry = bridge_registry.load(app, profile['bundle_id'], profile['version'], MAIN,
+                                        allow_reinstall=True)
     except RuntimeError as error:
         raise RuntimeError('The game signatures differ or the main executable changed outside a registered bridge install. No files were changed.') from error
     require(not registry.get('pending'),
             'A bridge install was interrupted. Run restore or status before installing another patch.')
 
-    require('native-input' not in bridge_registry.owners_in((app / MAIN).read_bytes()),
+    owners = bridge_registry.owners_in((app / MAIN).read_bytes())
+    require('native-input' not in owners,
             'The input bridge is already present but has no active profile record. Run status --verbose before changing the game.')
 
     original = None
@@ -539,19 +575,8 @@ def install(app, profile, local):
         original = saved.get('original')
         require(isinstance(original, dict) and original.get(BINARY) == profile['original_sha256'],
                 'The saved original files do not match this profile.')
-        for relative in (BINARY, MAIN):
-            expected = original.get(relative)
-            if relative == BINARY:
-                original_framework(app, profile, local)
-            else:
-                require(expected and (BACKUP / relative).is_file() and digest(BACKUP / relative) == expected,
-                        f'The saved original file {relative} is missing or has changed.')
-            if relative == MAIN:
-                require(not bridge_registry.owners_in((app / MAIN).read_bytes()).get('native-input'),
-                        'The input bridge is still present. Run restore before trying again.')
-            else:
-                require((app / relative).is_file() and digest(app / relative) == expected,
-                        'The game is not fully restored to its original files. Run status --verbose before trying again.')
+        original_framework(app, profile, local)
+        require(original.get(MAIN), 'The saved original executable hash is missing.')
         require((BACKUP / FRAMEWORK / '_CodeSignature').is_dir() and
                 (BACKUP / '_CodeSignature').is_dir(),
                 'The saved app signatures are missing. Keep this backup and inspect it before continuing.')
@@ -580,11 +605,6 @@ def install(app, profile, local):
         require(set(signature_hashes(app, profile)) == set(registry['current']['signatures']),
                 'The game signatures differ from the registered app state. No files were changed.')
         original = {**backup_signatures, **original}
-    require(digest(app / BINARY) == profile['original_sha256'],
-            'These game files do not match the selected profile. Restore the original game files or choose a profile for this exact version.')
-    require(not (app / LIBRARY).exists(),
-            'An input bridge is already present in this app. Run status or restore before installing again.')
-    owners = dict(registry.get('owners', {}))
     owners['native-input'] = LOAD_PATH
     build(profile)
     message = ('Using the saved backup of the original game files...'
@@ -789,22 +809,12 @@ def main():
                 record = local_directory(candidate) / 'state.json'
                 if record.exists():
                     saved = read_state(record)
-                    if saved.get('app') == str(app):
-                        expected = saved.get('original', {}).get(profile['executable'])
-                        if not expected or digest(app / profile['executable']) != expected:
-                            try:
-                                registry = bridge_registry.load(app, profile['bundle_id'], profile['version'],
-                                                                profile['executable'], create=False)
-                            except RuntimeError as error:
-                                raise RuntimeError('The game executable differs from its saved original. Cannot confirm an unpatched app.') from error
-                            backup_main = record.parent / 'original' / profile['executable']
-                            require(registry and not registry.get('pending') and backup_main.is_file() and
-                                    digest(backup_main) == expected and
-                                    executable_content((app / profile['executable']).read_bytes()) ==
-                                    executable_content(backup_main.read_bytes()),
-                                    'The game executable differs from its saved original. Cannot confirm an unpatched app.')
-            require(digest(app / profile['framework_binary']) == profile['original_sha256']
-                    and not (app / LIBRARY).exists(),
+                    if saved.get('app') == str(app) and saved.get('status') == 'restored':
+                        require(original_executable(app, candidate, saved, record.parent),
+                                'The game executable differs from its saved original. Cannot confirm an unpatched app.')
+            require(not (app / LIBRARY).exists() and
+                    not has_dylib((app / profile['executable']).read_bytes(), LOAD_PATH) and
+                    digest(app / profile['framework_binary']) == profile['original_sha256'],
                     'The game has modified files but no saved patch information. Cannot determine patch status safely.')
             state = {'app': str(app), 'status': 'unpatched'}
         if args.json:
@@ -819,18 +829,8 @@ def main():
             restore(app, state, profile, local)
         else:
             update(app, state, profile, local)
-    elif args.command in ('restore', 'update') and args.profile is None:
-        raise RuntimeError('No patched profile is active for this game. Run status to check it.')
     else:
-        state_path = local / 'state.json'
-        require(state_path.exists(),
-                f'No saved install was found for {profile_name(profile)}. Run status with --app to check which profile is active.')
-        state = read_state(state_path)
-        require(state.get('app') == str(app), 'The saved backup belongs to a different game app.')
-        if args.command == 'restore':
-            restore(app, state, profile, local)
-        else:
-            update(app, state, profile, local)
+        raise RuntimeError('No patched profile is active for this game. Run status to check it.')
 
 
 if __name__ == '__main__':

@@ -136,6 +136,12 @@ the active profile and applies the requested one. Press Enter or answer `n` to
 cancel. Modified or incomplete installs must be repaired before switching.
 A verified backup can be reused when applying that profile again.
 
+After a clean reinstall of the same build, run `apply` as usual. The installer
+checks the live framework, executable, bridge files and signature. If PlayCover
+re-signed the same code and removed all bridges, `status` reports the game as
+unpatched and `apply` refreshes the shared ownership record automatically.
+Keep the backup and registry for rollback and interrupted operations.
+
 Add `--verbose` to see profile IDs and file locations, or `--json` to print
 status details as JSON. Incomplete or modified installs report that they need
 attention instead of claiming to be unpatched. Run `python3 patch.py --help` for

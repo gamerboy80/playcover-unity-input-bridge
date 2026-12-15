@@ -103,21 +103,23 @@ def _state_allowed(actual, state):
                 for name in names))
 
 
-def _refresh_resigned(app, actual, registry):
+def _refresh_resigned(app, actual, registry, *, reinstall=False):
     previous = registry['current']
     if registry.get('pending') or actual['main_sha256'] == previous['main_sha256']:
         return False
     # Only the app seal may change; nested bundle signatures remain independently owned.
     nested = lambda state: {p: h for p, h in state['signatures'].items()
                             if p != '_CodeSignature/CodeResources'}
-    if nested(actual) != nested(previous):
+    if not reinstall and nested(actual) != nested(previous):
         return False
+    owners = {} if reinstall else registry['owners']
     if executable_content((app / registry['main_relative']).read_bytes()) != executable_content(
-            compose(registry, registry['owners'])):
+            compose(registry, owners)):
         return False
     # PlayCover can leave resource entries for removed plugins. Check signed code here;
     # installers retain their binary hash guards and re-seal resources in the staged app.
-    result = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--ignore-resources', str(app)],
+    options = [] if reinstall else ['--ignore-resources']
+    result = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', *options, str(app)],
                             capture_output=True)
     if result.returncode:
         return False
@@ -127,6 +129,7 @@ def _refresh_resigned(app, actual, registry):
         if (latest != {key: value for key, value in registry.items() if key != 'root'} or
                 actual != _capture(app, registry['main_relative'])):
             raise RuntimeError('The app or bridge registry changed during signature validation. Retry the operation.')
+        registry['owners'] = owners
         registry['current'] = actual
         _save(registry)
     finally:
@@ -135,7 +138,7 @@ def _refresh_resigned(app, actual, registry):
     return True
 
 
-def load(app, bundle_id, version, main_relative, create=True):
+def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall=False):
     app = Path(app).resolve()
     root = _root(app, bundle_id, version)
     if any(path.is_symlink() for path in (root.parent.parent, root.parent, root)):
@@ -177,6 +180,12 @@ def load(app, bundle_id, version, main_relative, create=True):
                     actual_owners not in (data['owners'], pending['owners'])):
                 raise RuntimeError('Bridge registry pending owners do not match the executable load commands.')
         elif actual_owners != data['owners']:
+            # A clean reinstall removes every bridge and restores the original nested seals.
+            if (allow_reinstall and not actual_owners and
+                    all(not (app / path.removeprefix('@executable_path/')).exists()
+                        for path in OWNERS.values()) and
+                    _refresh_resigned(app, actual, data, reinstall=True)):
+                return data
             raise RuntimeError('Bridge registry owners do not match the executable load commands.')
         signature_names = set(data.get('current', {}).get('signatures', {}))
         pending = data.get('pending') or {}
