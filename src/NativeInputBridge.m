@@ -17,6 +17,10 @@
 #include "KeyMap.h"
 #include "PointerLock.h"
 #include "Profile.h"
+#ifdef ZZZ_PLAYCOVER_PLUGIN
+#include "ZZZPlugin.h"
+static double imageDeadline;
+#endif
 
 // Catalyst hosts AppKit. Resolve its classes at runtime, as PlayCover's plugin does.
 @interface ZZZHostEvent : NSObject
@@ -102,6 +106,14 @@ typedef struct {float x,y;} Vector2;
 
 static void note(const char *message) {
     if (output) { fprintf(output, "%s\n", message); fflush(output); }
+}
+
+static void bridgeInitializationFailed(const char *message) {
+    note(message);
+    [timer invalidate];
+#ifdef ZZZ_PLAYCOVER_PLUGIN
+    quitZZZPlugin(@(message));
+#endif
 }
 
 static bool bridgeMousePresent(void) {
@@ -312,6 +324,16 @@ static id findGameWindow(id hostApp) {
 }
 
 static void initializeDevices(void) {
+#ifdef ZZZ_PLAYCOVER_PLUGIN
+    if (!zzzPluginImageSlide(&slide)) {
+        NSString *failure = zzzPluginFailure();
+        if (failure || NSProcessInfo.processInfo.systemUptime >= imageDeadline) {
+            [timer invalidate];
+            quitZZZPlugin(failure ?: @"The verified UnityFramework image did not load.");
+        }
+        return;
+    }
+#endif
     static BOOL pointerLockChecked;
     static Class appClass;
     if (!pointerLockChecked) {
@@ -325,6 +347,7 @@ static void initializeDevices(void) {
     if (!appClass) appClass=NSClassFromString(@"NSApplication");
     id hostApp=[appClass sharedApplication];
     if (!gameWindow) gameWindow=findGameWindow(hostApp);
+#ifndef ZZZ_PLAYCOVER_PLUGIN
     if (!slide) {
         for (uint32_t i=0;i<_dyld_image_count();i++) {
             const char *name=_dyld_get_image_name(i);
@@ -334,6 +357,7 @@ static void initializeDevices(void) {
         }
     }
     if (!slide) return;
+#endif
     if (!ready) {
 #if GameLegacyBackend
         if (!initializeLegacy()) return;
@@ -349,19 +373,19 @@ static void initializeDevices(void) {
         }
 #endif
         Class eventClass=NSClassFromString(@"NSEvent");
-        if (!eventClass) { note("AppKit event class unavailable"); [timer invalidate]; return; }
+        if (!eventClass) { bridgeInitializationFailed("AppKit event class unavailable"); return; }
         void *(*newString)(const char *,int)=(void *)(slide+GameNewString);
         uintptr_t (*addDevice)(void *,void *,void *)=(void *)(slide+GameAddDevice);
         mouse=addDevice(newString("Mouse",5),newString("Desktop Mouse",13),NULL);
         keyboard=addDevice(newString("Keyboard",8),newString("Desktop Keyboard",16),NULL);
         if (!mouse || !keyboard || !*(uintptr_t *)(mouse+GameFieldMousePosition) || !*(uintptr_t *)(mouse+GameFieldMouseDelta)) {
-            note("Device creation failed validation; bridge disabled"); [timer invalidate]; return;
+            bridgeInitializationFailed("Device creation failed validation; bridge disabled"); return;
         }
         uint32_t *mouseBlock=(uint32_t *)(mouse+GameFieldStateBlock);
         mouseStateBytes=(mouseBlock[3]+7u)/8u;
         if (mouseBlock[0]!=0x4d4f5553 || mouseStateBytes!=GameMouseStateBytes) {
             if (output) { fprintf(output,"Mouse layout: format=%08x bytes=%zu expected=%u\n",mouseBlock[0],mouseStateBytes,GameMouseStateBytes); fflush(output); }
-            note("Unexpected Mouse state layout; bridge disabled"); [timer invalidate]; return;
+            bridgeInitializationFailed("Unexpected Mouse state layout; bridge disabled"); return;
         }
 #endif
         ready=YES;
@@ -375,7 +399,7 @@ static void initializeDevices(void) {
         const unsigned types[]={1,2,3,4,5,6,7,10,11,12,22,25,26,27};
         for (unsigned i=0;i<sizeof(types)/sizeof(types[0]);i++) mask|=(NSUInteger)1<<types[i];
         monitor=[(id)eventClass addLocalMonitorForEventsMatchingMask:mask handler:^id(id e) { return handleEvent(e); }];
-        if (!monitor) { ready=NO; note("Event monitor unavailable"); [timer invalidate]; return; }
+        if (!monitor) { ready=NO; bridgeInitializationFailed("Event monitor unavailable"); return; }
 #if !GameLegacyBackend
         uintptr_t scroll=*(uintptr_t *)(mouse+GameFieldMouseScroll);
         if (output && scroll) {
@@ -441,18 +465,39 @@ static void initializeDevices(void) {
 __attribute__((constructor)) static void start(void) {
     assert(unityKey(13)==37 && unityKey(0)==15 && unityKey(122)==94 && unityKey(111)==105);
     assert(unityKey(128)==0 && unityKey(10)==0);
+#ifdef ZZZ_PLAYCOVER_PLUGIN
+    @autoreleasepool {
+        NSBundle *bundle = NSBundle.mainBundle;
+        if (![bundle.bundleIdentifier isEqualToString:@GameBundleID]) return;
+        NSMutableDictionary *bindings = [NSMutableDictionary dictionary];
+        NSString *failure = prepareZZZPlugin(bundle, bindings);
+        if (!failure && !loadZZZBindings(bindings)) failure = @"The ZZZ input bridge mappings are incomplete.";
+        if (!failure) failure = installZZZPatches();
+        if (failure) {
+            dispatch_async(dispatch_get_main_queue(), ^{ quitZZZPlugin(failure); });
+            return;
+        }
+        imageDeadline = NSProcessInfo.processInfo.systemUptime + 15;
+    }
+#endif
     dispatch_async(dispatch_get_main_queue(), ^{
+#ifndef ZZZ_PLAYCOVER_PLUGIN
         NSBundle *bundle=[NSBundle mainBundle];
         if (![bundle.bundleIdentifier isEqualToString:@GameBundleID] ||
             ![[bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqualToString:@GameVersion]) {
             NSLog(@"NativeInputBridge: profile %@ does not match this app; disabled", @GameProfileID);
             return;
         }
+#endif
         NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/LogDir/NativeInputBridge.log"];
         [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent
             withIntermediateDirectories:YES attributes:nil error:nil];
         output=fopen(path.fileSystemRepresentation,"w");
+#ifdef ZZZ_PLAYCOVER_PLUGIN
+        note("ZZZ Desktop Input PlayCover plugin");
+#else
         note(GameProfileID " native input experiment; no key logging");
+#endif
         associateCursor=(int (*)(int))dlsym(RTLD_DEFAULT,"CGAssociateMouseAndMouseCursorPosition");
         warpCursor=(int (*)(CGPoint))dlsym(RTLD_DEFAULT,"CGWarpMouseCursorPosition");
         cursorVisible=(unsigned int (*)(void))dlsym(RTLD_DEFAULT,"CGCursorIsVisible");

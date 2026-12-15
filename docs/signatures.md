@@ -123,6 +123,12 @@ tests also simulate compiler changes in memory, move a ZZZ device field and
 swap HSR key callback slots. They require the resolver to recover the new
 values under an unknown version.
 
+The ZZZ PlayCover plugin embeds the same signature contract. With `ZZZ_34_APP`
+set, `sh tests/run.sh` compares the native resolver with the reviewed profile
+and checks changed field offsets, a relocated patch site, and rejection of
+changed selector instructions. Set `ZZZ_34_ORIGINAL_FRAMEWORK` to a verified
+original framework if the fixture app already has the installer-managed patch.
+
 ## HSR contract
 
 `signatures/com.HoYoverse.hkrpgoversea.json` covers both HSR 4.6.0 and 4.7.0 variants.

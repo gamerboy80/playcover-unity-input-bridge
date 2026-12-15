@@ -1,11 +1,18 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-python3 -m unittest discover -s tests -v
 mkdir -p build
+python3 profiles.py zzz build/ZZZTestProfile.h --playcover-plugin
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+xcrun clang++ -target arm64-apple-ios15.0-macabi -isysroot "$sdk" -std=c++20 -O2 \
+    -fobjc-arc -Wall -Wextra -Werror -Ibuild -c src/ZZZResolver.mm -o build/test-zzz-resolver.o
+xcrun clang -target arm64-apple-ios15.0-macabi -isysroot "$sdk" \
+    -fobjc-arc -Wall -Wextra -Werror -framework Foundation -lc++ \
+    tests/zzz-resolver.m build/test-zzz-resolver.o -o build/test-zzz-resolver
+build/test-zzz-resolver
+ZZZ_NATIVE_RESOLVER="$PWD/build/test-zzz-resolver" python3 -m unittest discover -s tests -v
 xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation tests/pointer-lock.m -o build/test-pointer-lock
 build/test-pointer-lock
-sdk=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target arm64-apple-ios15.0-macabi -isysroot "$sdk" \
     -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -F"$sdk/System/iOSSupport/System/Library/Frameworks" \

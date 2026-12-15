@@ -38,6 +38,28 @@ older installations and restoration.
 Full Xcode is not required. Keep a copy of the original app available for
 restoration.
 
+## ZZZ PlayCover plugin
+
+With a PlayCover build that supports **Custom Plugins** (4.0 pre-release or
+newer), build the ZZZ plugin on an Apple Silicon Mac:
+
+~~~sh
+sh build.sh --playcover-plugin
+~~~
+
+Close ZZZ, restore any existing installer-managed input patch, and add
+`build/playcover/ZZZDesktopInput.dylib` in the game's PlayCover settings under
+**Misc → Custom Plugins**. Disable PlayCover keymapping for that app.
+Remove the plugin in the same settings to undo it on the next launch.
+
+The single dylib uses the ZZZ signature contract at startup to locate the Unity
+input functions, device fields, PC input selector, and keyboard settings
+category patch. It verifies both original instruction sequences before
+applying the edits in memory. Missing or ambiguous matches and patch failures
+show a **Quit Game** alert. Compatible updates can resolve using the same plugin.
+Updates that change the supported Unity layout or instructions may need a
+contract update. The plugin targets the regular global ZZZ profile behavior.
+
 ## Apply a profile
 
 Close the game before applying, updating or restoring a profile. List the

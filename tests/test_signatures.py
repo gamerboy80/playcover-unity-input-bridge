@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
+import tempfile
 import unittest
 
 from profiles import ROOT, load_profile
 from signatures import (HsrMethods, Image, Metadata, callback_slot, decode, resolve_functions,
-                        resolve_profile, scan, static_load_offsets, unique, verify_function)
+                        resolve_profile, rule_bytes, scan, static_load_offsets, unique, verify_function)
 
 
 def uleb(value):
@@ -494,7 +496,7 @@ class SignatureTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('ZZZ_34_APP'), 'Optional local ZZZ 3.4.0 fixture')
     def test_zzz_34_reconstructs_both_profiles(self):
         app = Path(os.environ['ZZZ_34_APP'])
-        framework = app / load_profile('zzz')['framework_binary']
+        framework = Path(os.environ.get('ZZZ_34_ORIGINAL_FRAMEWORK', str(app / load_profile('zzz')['framework_binary'])))
         metadata = app / 'Data/Managed/Metadata/global-metadata.dat'
         baseline = self.assert_zzz_profiles(framework.read_bytes(), metadata.read_bytes(), '3.4.0', ('zzz', 'zzz-test'))
 
@@ -516,7 +518,45 @@ class SignatureTests(unittest.TestCase):
         struct.pack_into('<I', changed, pos, load + (1 << 10))
         expected_bridge = copy.deepcopy(expected['bridge'])
         expected_bridge['fields']['DeviceID'] = hex(int(expected_bridge['fields']['DeviceID'], 16) + 4)
-        self.assert_simulated_update(changed, metadata.read_bytes(), expected, contract, expected_bridge)
+        update = self.assert_simulated_update(changed, metadata.read_bytes(), expected, contract, expected_bridge)
+        if resolver := os.environ.get('ZZZ_NATIVE_RESOLVER'):
+            self.assert_native_zzz_resolution(resolver, framework, metadata, image, baseline)
+            with tempfile.TemporaryDirectory() as directory:
+                fixture = Path(directory) / 'UnityFramework'
+                fixture.write_bytes(changed)
+                self.assert_native_zzz_resolution(resolver, fixture, metadata, image, update)
+                # Move the settings filter's verified instruction sequence within its function.
+                rule = contract['functions']['SettingsCategoryFilter']
+                function = int(baseline['resolution']['functions']['SettingsCategoryFilter'], 16)
+                pattern, mask = rule_bytes(rule)
+                site = unique(scan(image.body(function), pattern, mask), 'settings filter')
+                begin = image.file(function + site, len(pattern) + 4)
+                end = begin + len(pattern)
+                changed[begin + 4:end + 4] = changed[begin:end]
+                changed[begin:begin + 4] = bytes.fromhex('1f2003d5')
+                moved = update['patches'][1]
+                moved['file_offset'] = hex(int(moved['file_offset'], 16) + 4)
+                branch = int.from_bytes(bytes.fromhex(moved['replacement']), 'little')
+                moved['replacement'] = (branch - 1).to_bytes(4, 'little').hex()
+                fixture.write_bytes(changed)
+                self.assert_native_zzz_resolution(resolver, fixture, metadata, image, update)
+                # Break the exact selector entry contract and verify a readable failure.
+                offset = int(baseline['patches'][0]['file_offset'], 16)
+                changed[offset] ^= 1
+                fixture.write_bytes(changed)
+                failure = subprocess.run([resolver, fixture, metadata], capture_output=True, text=True)
+                self.assertEqual(failure.returncode, 1)
+                self.assertIn('PC input selector', failure.stderr)
+
+    def assert_native_zzz_resolution(self, resolver, framework, metadata, image, profile):
+        result = json.loads(subprocess.check_output([resolver, framework, metadata]))
+        for group in ('addresses', 'fields'):
+            self.assertEqual(result[group], {key: int(value, 16) for key, value in profile['bridge'][group].items()
+                                             if int(value, 16)})
+        self.assertEqual(result['patches'], [
+            {'address': image.vm(int(edit['file_offset'], 16)), 'expected': edit['expected'],
+             'replacement': edit['replacement']} for edit in profile['patches']
+        ])
 
     def assert_simulated_update(self, changed, metadata, expected, contract, expected_bridge):
         result = resolve_profile(changed, metadata, expected, contract, '99.0')
@@ -525,6 +565,7 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(result['original_sha256'], hashlib.sha256(changed).hexdigest())
         self.assertEqual(result['bridge'], expected_bridge)
         self.assertEqual(result['patches'], expected['patches'])
+        return result
 
     def assert_zzz_profiles(self, binary, metadata, version, profiles):
         contract = json.loads((ROOT / 'signatures/com.HoYoverse.Nap.json').read_text())

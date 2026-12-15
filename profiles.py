@@ -214,7 +214,7 @@ def instruction_patches(profile):
             for p in profile['patches']]
 
 
-def generate_header(profile):
+def generate_header(profile, playcover_plugin=False):
     bridge = profile['bridge']
     lines = ['// Generated from ' + profile['id'] + '.json; do not edit.', '#pragma once']
     for name, value in (('ProfileID', profile['id']), ('BundleID', profile['bundle_id']),
@@ -234,18 +234,33 @@ def generate_header(profile):
         for role, default in (('x', 'Mouse X'), ('y', 'Mouse Y'), ('scroll', 'Mouse ScrollWheel')):
             label=bridge.get('legacy_axes', {}).get(role, default)
             lines.append(f'#define GameLegacyAxis{role.title()}Name {json.dumps(label)}')
+    bindings = []
     for group, prefix in (('addresses', 'Game'), ('fields', 'GameField')):
         values = dict(bridge[group])
         if group == 'addresses':
             values = {**dict.fromkeys(OPTIONAL_ADDRESSES, '0x0'), **values}
         for name, value in sorted(values.items()):
-            lines.append(f'#define {prefix}{name} {hex_number(value):#x}ULL')
+            if playcover_plugin and hex_number(value):
+                lines.append(f'static uintptr_t {prefix}{name};')
+                bindings.append((prefix + name, ('Field' if group == 'fields' else '') + name))
+            else:
+                lines.append(f'#define {prefix}{name} {hex_number(value):#x}ULL')
+    if playcover_plugin:
+        lines.append('static BOOL loadZZZBindings(NSDictionary<NSString *, NSNumber *> *resolved) {')
+        for variable, key in bindings:
+            lines.append(f'    if (!({variable} = resolved[@"{key}"].unsignedLongLongValue)) return NO;')
+        lines.extend(['    return YES;', '}'])
     return '\n'.join(lines) + '\n'
 
 
 if __name__ == '__main__':
     try:
         profile = load_profile(sys.argv[1])
-        Path(sys.argv[2]).write_text(generate_header(profile))
+        plugin = sys.argv[3:] == ['--playcover-plugin']
+        Path(sys.argv[2]).write_text(generate_header(profile, plugin))
+        if plugin:
+            contract = ROOT / 'signatures' / (profile['bundle_id'] + '.json')
+            literal = json.dumps(json.dumps(json.loads(contract.read_text()), separators=(',', ':')))
+            Path(sys.argv[2]).with_name('ZZZContract.h').write_text(f'static const char ZZZContract[] = {literal};\n')
     except (RuntimeError, OSError, IndexError) as error:
         raise SystemExit(f'Could not prepare the profile settings: {error}')
