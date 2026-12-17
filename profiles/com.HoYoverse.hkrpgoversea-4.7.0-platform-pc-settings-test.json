@@ -65,5 +65,40 @@
     "trackpad": "Callback slots and scroll return sites verified statically. Physical trackpad verification pending.",
     "evidence": "docs/games/hsr.md"
   },
-  "test_only": true
+  "test_only": true,
+  "luau_discovery": true,
+  "luau": {
+    "bundle": {
+      "name": "6c436640e3199dee90745aa7443b3df3.bytes",
+      "sha256": "7b0f56e829e232ea5f47afe61ac7eb3926db1ded514de6295096f457581cb582",
+      "edits": [
+        {
+          "offset": "0x2375405",
+          "expected": "1a030500",
+          "replacement": "00000000"
+        },
+        {
+          "offset": "0x237557d",
+          "expected": "1a041500",
+          "replacement": "17001500"
+        }
+      ]
+    },
+    "download": {
+      "name": "9dcff474da9788d7a8ee73371914c509.bytes",
+      "sha256": "00c63e4756ed5b8e45c069e44d4d16414dea2c2e2339d0a2eb1a36fd30e504b5",
+      "edits": [
+        {
+          "offset": "0x2ad9ab6",
+          "expected": "1a030500",
+          "replacement": "00000000"
+        },
+        {
+          "offset": "0x2ad9c2e",
+          "expected": "1a041500",
+          "replacement": "17001500"
+        }
+      ]
+    }
+  }
 }

@@ -21,6 +21,17 @@ The test profile writes PC enum 3 at `0x1111178`. The native mobile
 predicate comparison at `0x1110da0` tests against enum 1 after the enum 2
 branch, so it excludes PC. Both profiles apply the same menu input edits.
 
+The 4.7.0 graphics panel builds its rows in Luau. Outside the Unity editor,
+the non-PlayStation display-mode row selects `ResolutionQuality` for mobile
+and `PCResolution` otherwise. A separate branch calls `G.Utils.is_pc_mode()`
+and inserts `RenderingPrecision` (numeric render scale) when true. The
+regular profile forces the underlying `UIUtils.get_IsPCMode` getter while
+preserving `AppUtils.get_IsMobilePlatform`, so the original panel inserts both the mobile
+quality row and numeric scale. The latter branch does not call the PC layout
+getter. VSync has its own guard requiring a non-mobile PC or PlayStation.
+The test profile changes the platform enum itself, which also affects which
+display-mode row the panel selects.
+
 The 4.7.0 managed method table maps `Input.GetKeyInt` to `0xf16cc9c`
 and the two `Input.GetKey` overloads to `0xf16ce64` and `0xf16ce74`.
 Each wrapper loads a callback and branches to it with x0 intact. The first
@@ -192,3 +203,29 @@ profile without modifying the app. Use `hsr-test` for the experimental variant.
 Resolution reproduces both sets of address and patch tables. New builds still
 need physical validation.
 See [automatic detection](../signatures.md) for limits and fixture checks.
+
+## Graphics panel patch
+
+Both 4.7.0 profiles skip the numeric scale row in
+`GraphicsPanel._init_data_list`. At word 197, an unconditional jump to word
+219 replaces the PC-mode conditional jump. The test profile also replaces the
+conditional at word 103 with a NOP so its PC platform enum still gets the
+mobile resolution-quality row. Other rows retain their original conditions.
+
+Apply and update read the active LuaV manifest named by the SRMI index in
+each resource directory. In both 4.7.0 manifests the graphics panel is module
+`0xfccc5f9b7b511fbe`. The manifest supplies its content-addressed pack,
+offset and length. The resolver verifies the pack, decodes the panel's Luau v4
+function and import constants, and checks both branch destinations, the named
+resolution alternatives, and the numeric row's title and list insertion. The
+bundled panel has stripped debug names. Its imports and row construction
+provide the same checks as the downloaded panel.
+
+For a new app build, native profile resolution also resolves the bundled menu
+and checks the current download when present. For a resource-only refresh, run
+the normal patcher update. It discovers the active pack even when older packs
+and manifests remain cached. Installation state records each edited pack's
+original and patched SHA-256 and exact word edits so restore can reverse
+surviving copies. Unknown layouts, ambiguous matches and content mismatches
+stop staging. Appearance and persistence through the game's resource check
+still need runtime verification.

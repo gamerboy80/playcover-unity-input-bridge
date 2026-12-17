@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "id": "hsr-legacy-arm64-v5",
+  "id": "hsr-legacy-arm64-v7",
   "bundle_id": "com.HoYoverse.hkrpgoversea",
   "metadata": "hsr",
   "helpers": {

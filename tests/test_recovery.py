@@ -40,6 +40,29 @@ class RecoveryTests(unittest.TestCase):
     def install(self):
         module.install(self.app, self.profile, self.local)
 
+    def test_luau_upgrade_and_restore(self):
+        self.install()  # Upgrade an existing install without Luau state.
+        pack = 'a' * 32 + '.bytes'
+        bundled = self.app / 'Data/Raw/Lua/iOS' / pack
+        downloaded = self.root / 'Library/Containers' / self.profile['bundle_id'] / 'Data/Documents/Lua/iOS' / pack
+        for path in (bundled, downloaded):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'!abcd')
+        rule = dict(name=pack, sha256=module.digest(bundled),
+                    edits=[dict(offset='0x1', expected='61626364', replacement='31323334')])
+        self.profile['luau'] = dict(bundle=rule, download=rule)
+        with patch.object(Path, 'home', return_value=self.root):
+            for _ in range(2):
+                module.update(self.app, self.state(), self.profile, self.local)
+                self.assertEqual([p.read_bytes() for p in (bundled, downloaded)], [b'!1234'] * 2)
+            downloaded.write_bytes(b'changed')
+            with self.assertRaisesRegex(RuntimeError, 'changed Luau'):
+                module.restore(self.app, self.state(), self.profile, self.local)
+            self.assertEqual(bundled.read_bytes(), b'!1234')
+            downloaded.write_bytes(b'!abcd')  # Interrupted restore of one pack.
+            module.restore(self.app, self.state(), self.profile, self.local)
+            self.assertEqual([p.read_bytes() for p in (bundled, downloaded)], [b'!abcd'] * 2)
+
     def test_reinstall_detected_from_live_files_and_reapplied(self):
         main = self.app / self.profile['executable']
         main.write_bytes(fixtures.PatchTests().signed_executable(b'first signature'))

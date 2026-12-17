@@ -80,6 +80,11 @@ python3 patch.py apply --profile hsr-test
 run `python3 patch.py build --profile hsr`. `install` is also accepted as an
 alias for `apply`.
 
+If HSR downloads new menu scripts, close the game and run
+`python3 patch.py update --profile hsr` (or `hsr-test` for that variant).
+The patcher detects the active graphics panel and verifies its resolution
+controls before applying the menu fix.
+
 For a game stored outside PlayCover's standard location, pass the app path:
 
 ~~~sh

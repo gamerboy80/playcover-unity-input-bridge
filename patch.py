@@ -17,6 +17,7 @@ from profiles import (AUTO_ALIASES, DEFAULT_PROFILE, PROFILE_ALIASES, NoMatching
                       load_profile, match_app, require, select_profile, profile_paths)
 import bridge_registry
 import backups
+import luau
 from bridge_registry import LOAD_PATH
 from macho import has_dylib, executable_content
 
@@ -177,6 +178,11 @@ def check_recoverable(app, state, profile, local):
             'The saved backup belongs to a different app or profile.')
     require(state.get('original', {}).get(binary) == profile['original_sha256'],
             'The saved original framework does not match this profile.')
+    for scope, path, _, record in luau.saved_packs(app, profile, state):
+        if luau.evicted(profile, scope, path):
+            continue
+        require(path.is_file() and digest(path) in (record['original'], record['patched']),
+                f'Cannot recover changed Luau pack: {path.name}')
     for relative, expected in state['original'].items():
         if relative == binary:
             continue
@@ -246,6 +252,7 @@ def restore_files(app, profile, local, original):
         staged_main.write_bytes(backup_main if restore_exact else bridge_registry.compose(registry, {}))
         shutil.copystat(app / main, staged_main)
         (staged / LIBRARY).unlink(missing_ok=True)
+        resources, _ = luau.stage(app, staged, Path(tmp), profile, read_state(local / 'state.json'), restoring=True)
         if restore_exact:
             replace_all_signatures(backup, staged)
         else:
@@ -255,6 +262,8 @@ def restore_files(app, profile, local, original):
         run('/usr/bin/codesign', '--force', '--sign', '-', '--preserve-metadata=entitlements', str(staged))
         run('/usr/bin/codesign', '--verify', '--strict', str(staged))
         bridge_registry.begin(registry, {}, staged)
+        for source, target in resources:
+            replace_file(source, target)
         replace_file(staged / binary, app / binary)
         replace_file(staged / main, app / main)
         (app / LIBRARY).unlink(missing_ok=True)
@@ -292,6 +301,13 @@ def check_installed(app, state, profile):
     require(not registry.get('pending'), 'A bridge install was interrupted; run restore to finish recovery.')
     require(bridge_registry.OWNER in registry.get('owners', {}), 'The input bridge is not registered as installed.')
     require(has_dylib((app / main).read_bytes(), LOAD_PATH), 'The input bridge load command is missing.')
+    for scope, path, _, record in luau.saved_packs(app, profile, state):
+        if luau.evicted(profile, scope, path):
+            continue
+        allowed = {record['patched']}
+        if scope == 'download' and profile.get('luau_discovery'):
+            allowed.add(record['original'])  # The downloader may refresh the original.
+        require(path.is_file() and digest(path) in allowed, 'Installed Luau resource changed')
     if registered:
         # The registry has already validated the executable and signatures.
         files_match(skip_registered=True)
@@ -387,6 +403,17 @@ def resolve_app_profile(app, info, source):
     print('Finding input methods and checking their signatures and object layouts...', flush=True)
     profile = resolve_profile(framework_bytes, metadata.read_bytes(), source,
                               json.loads(contract_path.read_text()), version)
+    if profile.get('luau_discovery'):
+        # Cache only the bundled mapping in a generated profile. Downloads have
+        # their own version lifecycle and are resolved again during staging.
+        saved = {}
+        if active:
+            saved['luau'] = {scope + ':' + path.name: dict(record, rule=rule)
+                             for scope, path, rule, record in luau.saved_packs(app, installed, state)}
+        for scope, _, rule, _ in luau.plans(app, profile, saved):
+            if scope == 'bundle':
+                profile.setdefault('luau', {})[scope] = rule
+        profile['luau'].pop('download', None)
     revision = profile['resolution']['contract_sha256'][:12]
     suffix = f'-platform-pc-settings-auto-{revision}-test' if source.get('test_only') else f'-auto-{revision}'
     profile['id'] = f'{source["bundle_id"]}-{version}{suffix}'
@@ -431,6 +458,7 @@ def _apply_staged(app, state, profile, local, registry, original, status_message
     with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
         staged = Path(tmp) / app.name
         clone_app(app, staged)
+        resources, records = luau.stage(app, staged, Path(tmp), profile, state)
         framework = stage_framework(Path(tmp), app, profile, local, original)
         replace_file(framework / Path(binary).name, staged / binary)
         replace_signature(framework / '_CodeSignature', staged / framework_path / '_CodeSignature')
@@ -444,11 +472,15 @@ def _apply_staged(app, state, profile, local, registry, original, status_message
                    LIBRARY: digest(staged / LIBRARY), **signature_hashes(staged)}
         backups.write_diff(local / 'original' / binary, original,
                            [app / binary, staged / binary], profile['original_sha256'])
+        if records:
+            state['luau'] = records
         begin_change(state, profile, local, planned)
         bridge_registry.begin(registry, bridge_registry.OWNERS, staged)
         try:
             if status_message:
                 print(status_message, flush=True)
+            for source, target in resources:
+                replace_file(source, target)
             replace_file(staged / binary, app / binary)
             replace_file(staged / main, app / main)
             replace_file(staged / LIBRARY, app / LIBRARY)
@@ -575,7 +607,10 @@ def install(app, profile, local):
     if not has_backup:
         original, framework_bytes = new_backup(app, profile, local)
     state = {'profile': profile['id'], 'app': str(app), 'original': original, 'installed': {}, 'status': 'restored'}
-    save_state(state, local)
+    if has_backup:
+        saved = read_state(local / 'state.json')
+        if saved.get('status') == 'installed' and saved.get('luau'):
+            state['luau'] = saved['luau']
     _apply_staged(app, state, profile, local, registry, framework_bytes,
                   'Installing the bridge and checking the app signature...')
     print(f'Done. The input bridge is installed for {profile["game"]} {profile["version"]}.')

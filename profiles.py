@@ -57,6 +57,20 @@ def hex_number(value):
     return result
 
 
+def validate_luau(resources):
+    for scope, rule in resources.items():
+        require(scope in ('bundle', 'download') and re.fullmatch(r'[0-9a-f]{32}\.bytes', rule['name']),
+                'Invalid Luau resource location')
+        require(re.fullmatch(r'[0-9a-f]{64}', rule['sha256']), 'Invalid Luau resource hash')
+        end = 0
+        require(rule['edits'], 'Missing Luau edits')
+        for edit in rule['edits']:
+            offset = int(edit['offset'], 16)
+            require(offset >= end and all(re.fullmatch(r'[0-9a-f]{8}', edit[k])
+                                          for k in ('expected', 'replacement')), 'Invalid Luau word edit')
+            end = offset + 4
+
+
 def validate(data, profile_id):
     require(data['schema_version'] == 1, 'Unsupported profile schema')
     require(data['id'] == profile_id, 'Profile ID must match its filename')
@@ -74,6 +88,9 @@ def validate(data, profile_id):
             binary.parts[1].endswith('.framework') and
             binary.parts[2] == binary.parts[1][:-10], 'Invalid framework binary path')
     require(re.fullmatch(r'[0-9a-f]{64}', data['original_sha256']), 'Invalid original SHA-256')
+    require(type(data.get('luau_discovery', False)) is bool, 'Invalid Luau discovery flag')
+    if 'luau' in data:
+        validate_luau(data['luau'])
     ranges = []
     names = set()
     require(isinstance(data['patches'], list), 'Patches must be a list')
@@ -198,7 +215,9 @@ def select_profile(info, profile_id=None):
                if p.get('test_only', False) == test_only and match_app(p, info)]
     reviewed = [p for p in matches if not p.get('resolution')]
     matches = reviewed or matches
-    if not reviewed and matches and (test_only or len(matches) > 1):
+    # A cached HSR mapping may predate Luau discovery, even when it is the only candidate.
+    hsr = info.get('CFBundleIdentifier') == 'com.HoYoverse.hkrpgoversea'
+    if not reviewed and matches and (hsr or test_only or len(matches) > 1):
         contract = ROOT / 'signatures' / (info.get('CFBundleIdentifier', '') + '.json')
         if contract.is_file():
             expected = contract_sha256(json.loads(contract.read_text()))

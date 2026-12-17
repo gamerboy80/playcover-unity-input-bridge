@@ -1355,6 +1355,8 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
     if errors:
         raise RuntimeError('Field and callback checks failed:\n' + '\n'.join(f'- {error}' for error in errors))
     result = copy.deepcopy(template)
+    if framework_hash != template['original_sha256']:
+        result.pop('luau', None)
     suffix = '-platform-pc-settings-test' if template.get('test_only') else ''
     result.update(id=f'{template["bundle_id"]}-{version}{suffix}', version=version,
                   original_sha256=framework_hash)
