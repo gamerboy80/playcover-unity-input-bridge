@@ -6,7 +6,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <assert.h>
 #include "Scroll.h"
 #include "InputState.h"
 #include "NativeWheel.h"
@@ -82,9 +81,6 @@ static bool discardFirstMotion;
 static double captureNotBefore, ignoreMotionUntil;
 static BOOL sawScroll, sawPreciseScroll;
 #if !GameLegacyBackend
-static BOOL sawScrollState;
-#endif
-#if !GameLegacyBackend
 static size_t mouseStateBytes;
 #endif
 static double scrollRemainderX, scrollRemainderY;
@@ -93,16 +89,7 @@ static void (*setCGInteger)(void *, uint32_t, int64_t);
 static CGPoint (*getCGLocation)(void *);
 static void (*setCGLocation)(void *, CGPoint);
 static BOOL sawNativeWheel;
-static unsigned preciseEvents, wheelEvents, emittedSteps, queuedScrolls;
-#if !GameLegacyBackend
-static unsigned controlSamples, processedSamples, traceLines;
-static double lastTrace;
-static BOOL tracePending;
-#endif
 static MousePresentCallback originalMousePresent;
-static unsigned mousePresentCalls;
-
-typedef struct {float x,y;} Vector2;
 
 static void note(const char *message) {
     if (output) { fprintf(output, "%s\n", message); fflush(output); }
@@ -117,40 +104,11 @@ static void bridgeInitializationFailed(const char *message) {
 }
 
 static bool bridgeMousePresent(void) {
-    mousePresentCalls++;
     return ready || (originalMousePresent && originalMousePresent());
 }
 
 #if !GameLegacyBackend
 #include "InputSystemStatics.h"
-static void traceScroll(void) {
-    if (!output || !tracePending || traceLines>=30) return;
-    uintptr_t current=inputStatic(GameMouseType,GameFieldStaticMouse);
-    BOOL enabled=NO;
-    if (GameGetMouseProcessing!=0 && GameMouseProcessingEnabled!=0 && GameReadProcessedScroll!=0) {
-        uintptr_t processing=((uintptr_t (*)(void))(slide+GameGetMouseProcessing))();
-        if (processing) {
-            enabled=((BOOL (*)(uintptr_t))(slide+GameMouseProcessingEnabled))(processing);
-            Vector2 value=((Vector2 (*)(uintptr_t))(slide+GameReadProcessedScroll))(processing);
-            if (value.x!=0 || value.y!=0) processedSamples++;
-        }
-    }
-    uintptr_t scroll=*(uintptr_t *)(mouse+GameFieldMouseScroll);
-    if (scroll && GameReadVector2!=0) {
-        Vector2 value=((Vector2 (*)(uintptr_t,void *))(slide+GameReadVector2))(scroll,NULL);
-        if (value.x!=0 || value.y!=0) controlSamples++;
-    }
-    double now=NSProcessInfo.processInfo.systemUptime;
-    if (now-lastTrace<1) return;
-    lastTrace=now; traceLines++; tracePending=NO;
-    BOOL legacy=GameLegacyMousePresent!=0 ? ((BOOL (*)(void))(slide+GameLegacyMousePresent))() : NO;
-    fprintf(output,"Scroll trace t=%.1f precise=%u coarse=%u steps=%u queued=%u controlSamples=%u processedSamples=%u enabled=%d currentID=%d bridgeID=%d legacyMousePresent=%d presentCalls=%u\n",
-        now,preciseEvents,wheelEvents,emittedSteps,queuedScrolls,controlSamples,processedSamples,
-        enabled,current ? *(int *)(current+GameFieldDeviceID) : -1,*(int *)(mouse+GameFieldDeviceID),
-        legacy,mousePresentCalls);
-    fflush(output);
-}
-
 #endif
 
 enum { BridgeCGWindowUnderPointer = 91, BridgeCGWindowUnderPointerTarget = 92 };
@@ -288,29 +246,6 @@ static BOOL editingGameText(void) {
 
 #include "EventHandler.h"
 
-#if GameLegacyBackend || GameLegacySupplement
-static void traceLegacy(void) {
-    static double previous;
-    static unsigned lines;
-    double now=NSProcessInfo.processInfo.systemUptime;
-    if (!output || lines>=60 || now-previous<5) return;
-    previous=now; lines++;
-    unsigned intact=0;
-    const uintptr_t offsets[]={GameMousePositionSlot,GameMouseScrollSlot,GameMouseButtonSlot,
-        GameMouseButtonDownSlot,GameMouseButtonUpSlot,GameAxisSlot,GameAxisRawSlot,
-        GameKeySlot,GameKeyDownSlot,GameKeyUpSlot,GameAnyKeySlot,GameAnyKeyDownSlot};
-    void *callbacks[]={(void *)legacyPosition,(void *)legacyScroll,(void *)legacyHeld,
-        (void *)legacyDown,(void *)legacyUp,(void *)legacyAxisSmooth,(void *)legacyAxisRaw,
-        (void *)legacyKeyHeld,(void *)legacyKeyDown,(void *)legacyKeyUp,(void *)legacyAnyHeld,(void *)legacyAnyDown};
-    for (unsigned i=0;i<12;i++) intact+=*(void **)(slide+offsets[i])==callbacks[i];
-    fprintf(output,"Legacy input: keyWrites=%u keyReads=%u mouseReads=%u scrollReads=%u axisReads=%u presenceReads=%u hooks=%u/12 wheel=%u queued=%u frame=%d positiveKeys=%u positiveScrolls=%u namedAxes=%u nonzeroAxes=%u\n",
-        legacyKeyWrites,legacyKeyReads,legacyMouseReads,legacyScrollReads,legacyAxisReads,
-        mousePresentCalls,intact,wheelEvents,queuedScrolls,legacyFrame,
-        legacyPositiveKeys,legacyPositiveScrolls,legacyNamedAxes,legacyNonzeroAxes);
-    fflush(output);
-}
-#endif
-
 static id findGameWindow(id hostApp) {
     Class uinsWindow = NSClassFromString(@"UINSWindow");
     id candidate = [hostApp mainWindow] ?: [hostApp keyWindow];
@@ -396,20 +331,17 @@ static void initializeDevices(void) {
             }
         }
         NSUInteger mask=0;
-        const unsigned types[]={1,2,3,4,5,6,7,10,11,12,22,25,26,27};
+        const unsigned types[]={EventLeftMouseDown,EventLeftMouseUp,EventRightMouseDown,EventRightMouseUp,
+            EventMouseMoved,EventLeftMouseDragged,EventRightMouseDragged,EventKeyDown,EventKeyUp,
+            EventFlagsChanged,EventScrollWheel,EventOtherMouseDown,EventOtherMouseUp,EventOtherMouseDragged};
         for (unsigned i=0;i<sizeof(types)/sizeof(types[0]);i++) mask|=(NSUInteger)1<<types[i];
         monitor=[(id)eventClass addLocalMonitorForEventsMatchingMask:mask handler:^id(id e) { return handleEvent(e); }];
         if (!monitor) { ready=NO; bridgeInitializationFailed("Event monitor unavailable"); return; }
-#if !GameLegacyBackend
-        uintptr_t scroll=*(uintptr_t *)(mouse+GameFieldMouseScroll);
-        if (output && scroll) {
-            uint32_t *block=(uint32_t *)(scroll+GameFieldStateBlock);
-            fprintf(output,"Scroll control format=%08x byteOffset=%u bitOffset=%u size=%u\n",block[0],block[1],block[2],block[3]);
-            fflush(output);
+        for (NSString *name in @[@"NSApplicationDidResignActiveNotification", @"NSApplicationWillTerminateNotification"]) {
+            [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {
+                (void)n; memset(nativeKeys, 0, sizeof(nativeKeys)); releaseInput();
+            }];
         }
-#endif
-        [[NSNotificationCenter defaultCenter] addObserverForName:@"NSApplicationDidResignActiveNotification" object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; memset(nativeKeys, 0, sizeof(nativeKeys)); releaseInput(); }];
-        [[NSNotificationCenter defaultCenter] addObserverForName:@"NSApplicationWillTerminateNotification" object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; memset(nativeKeys, 0, sizeof(nativeKeys)); releaseInput(); }];
 #if !GameLegacyBackend
         ((void (*)(uintptr_t))(slide+GameMouseMakeCurrent))(mouse);
         if (GameEnableMouseProcessing) {
@@ -423,21 +355,10 @@ static void initializeDevices(void) {
 #endif
     }
 #if !GameLegacyBackend
-    if (sawScroll && !sawScrollState && GameReadVector2!=0) {
-        uintptr_t scroll=*(uintptr_t *)(mouse+GameFieldMouseScroll);
-        if (scroll) {
-            Vector2 value=((Vector2 (*)(uintptr_t,void *))(slide+GameReadVector2))(scroll,NULL);
-            if (value.x!=0 || value.y!=0) { sawScrollState=YES; note("Unity scroll control received nonzero state"); }
-        }
-    }
-    traceScroll();
     uintptr_t currentMouse=inputStatic(GameMouseType,GameFieldStaticMouse);
     if (!currentMouse || !*(uintptr_t *)(currentMouse+GameFieldMousePosition) || !*(uintptr_t *)(currentMouse+GameFieldMouseDelta)) {
         ((void (*)(uintptr_t))(slide+GameMouseMakeCurrent))(mouse);
     }
-#endif
-#if GameLegacyBackend || GameLegacySupplement
-    traceLegacy();
 #endif
     BOOL active=[hostApp isActive] && [hostApp keyWindow]==gameWindow &&
         routeGameEvent(gameWindow,gameWindow) && !editingGameText();
@@ -463,8 +384,6 @@ static void initializeDevices(void) {
 }
 
 __attribute__((constructor)) static void start(void) {
-    assert(unityKey(13)==37 && unityKey(0)==15 && unityKey(122)==94 && unityKey(111)==105);
-    assert(unityKey(128)==0 && unityKey(10)==0);
 #ifdef ZZZ_PLAYCOVER_PLUGIN
     @autoreleasepool {
         NSBundle *bundle = NSBundle.mainBundle;
@@ -496,7 +415,7 @@ __attribute__((constructor)) static void start(void) {
 #ifdef ZZZ_PLAYCOVER_PLUGIN
         note("ZZZ Desktop Input PlayCover plugin");
 #else
-        note(GameProfileID " native input experiment; no key logging");
+        note(GameProfileID " native input bridge; no key logging");
 #endif
         associateCursor=(int (*)(int))dlsym(RTLD_DEFAULT,"CGAssociateMouseAndMouseCursorPosition");
         warpCursor=(int (*)(CGPoint))dlsym(RTLD_DEFAULT,"CGWarpMouseCursorPosition");

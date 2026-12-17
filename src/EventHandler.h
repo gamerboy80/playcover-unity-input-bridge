@@ -1,11 +1,18 @@
 // Shared event handling; included after the host and backend callbacks.
 #pragma once
 
+// AppKit NSEventType values; AppKit is resolved at runtime in the host.
+enum {
+    EventLeftMouseDown = 1, EventLeftMouseUp = 2, EventRightMouseDown = 3, EventRightMouseUp = 4,
+    EventMouseMoved = 5, EventLeftMouseDragged = 6, EventRightMouseDragged = 7,
+    EventKeyDown = 10, EventKeyUp = 11, EventFlagsChanged = 12, EventScrollWheel = 22,
+    EventOtherMouseDown = 25, EventOtherMouseUp = 26, EventOtherMouseDragged = 27,
+};
+
 static uint8_t nativeKeys[32];
 
 static void setNativeKey(unsigned code, BOOL down) {
-    if (code >= sizeof(nativeKeys) * 8) return;
-    nativeKeys[code / 8] = (uint8_t)((nativeKeys[code / 8] & ~(1u << (code % 8))) | (down << (code % 8)));
+    if (code < sizeof(nativeKeys) * 8) setStateBit(nativeKeys, code, down);
 }
 
 static BOOL takeNativeKey(unsigned code) {
@@ -36,8 +43,8 @@ static void releaseInput(void) {
 
 static id forwardNativeEvent(ZZZHostEvent *event, NSUInteger type) {
     releaseInput();
-    if (type == 10) setNativeKey(event.keyCode, YES);
-    else if (type == 11) setNativeKey(event.keyCode, NO);
+    if (type == EventKeyDown) setNativeKey(event.keyCode, YES);
+    else if (type == EventKeyUp) setNativeKey(event.keyCode, NO);
     return event;
 }
 
@@ -45,61 +52,55 @@ static void updateModifiers(NSUInteger flags) {
     const unsigned values[] = {51,52,55,56,53,54,57,58,72};
     const BOOL states[] = {(flags&2)!=0,(flags&4)!=0,(flags&1)!=0,(flags&0x2000)!=0,
         (flags&0x20)!=0,(flags&0x40)!=0,(flags&8)!=0,(flags&0x10)!=0,(flags&0x10000)!=0};
-    for (unsigned i=0;i<sizeof(values)/sizeof(values[0]);i++) {
-        unsigned k=values[i];
-        keys[k/8] = (uint8_t)((keys[k/8]&~(1u<<(k%8))) | (states[i]<<(k%8)));
-    }
+    for (unsigned i=0;i<sizeof(values)/sizeof(values[0]);i++) setStateBit(keys, values[i], states[i]);
+}
+
+static BOOL isButtonDown(NSUInteger type) {
+    return type==EventLeftMouseDown || type==EventRightMouseDown || type==EventOtherMouseDown;
 }
 
 static id handleEvent(ZZZHostEvent *event) {
     if (!ready) return event;
     NSUInteger type=event.type, flags=event.modifierFlags;
-    BOOL motion=type==5 || type==6 || type==7 || type==27;
+    BOOL motion=type==EventMouseMoved || type==EventLeftMouseDragged ||
+        type==EventRightMouseDragged || type==EventOtherMouseDragged;
+    BOOL button=isButtonDown(type) || type==EventLeftMouseUp || type==EventRightMouseUp || type==EventOtherMouseUp;
+    BOOL scroll=type==EventScrollWheel;
     id window=event.window;
-    if (!window && (type==22 || (captured && motion))) {
+    if (!window && (scroll || (captured && (motion || button)))) {
         id app=[(id)NSClassFromString(@"NSApplication") sharedApplication];
         if ([app isActive]) window=[app keyWindow];
     }
     if (!window) return event;
-    if (!routeGameEvent(window,gameWindow) || editingGameText()) {
-        return forwardNativeEvent(event, type);
+    if (!routeGameEvent(window,gameWindow) || editingGameText()) return forwardNativeEvent(event, type);
+    if (scroll && event.hasPreciseScrollingDeltas && !sawPreciseScroll) {
+        sawPreciseScroll=YES; note("Precise trackpad scroll event received");
     }
-    if (type==22) {
-        if (event.hasPreciseScrollingDeltas) preciseEvents++; else wheelEvents++;
-#if !GameLegacyBackend
-        tracePending=YES;
-#endif
-        if (event.hasPreciseScrollingDeltas && !sawPreciseScroll) {
-            sawPreciseScroll=YES; note("Precise trackpad scroll event received");
-        }
-    }
-    if (type==22 && event.momentumPhase!=0) {
+    if (scroll && event.momentumPhase!=0) {
         scrollRemainderX=scrollRemainderY=0;
         return nil;
     }
     id wheelEvent=nil;
-    if (type==10 || type==11 || type==12) {
+    if (type==EventKeyDown || type==EventKeyUp || type==EventFlagsChanged) {
         unsigned code=event.keyCode, key=unityKey(code);
         // Keep macOS Command shortcuts available; clear held game keys first.
         if (flags & (1u<<20)) return forwardNativeEvent(event, type);
-        if (type==11 && takeNativeKey(code)) return event;
-        if (type==10) setNativeKey(code, NO);
-        if (type==10 && code==46 && (flags&(1u<<19))) {
+        if (type==EventKeyUp && takeNativeKey(code)) return event;
+        if (type==EventKeyDown) setNativeKey(code, NO);
+        // Option+M toggles manual capture; Escape releases it.
+        if (type==EventKeyDown && code==46 && (flags&(1u<<19))) {
             if (!event.isARepeat) { forcedCapture=!forcedCapture; setCapture(forcedCapture); }
             return nil;
         }
-        if (type==10 && code==53 && forcedCapture) { forcedCapture=NO; setCapture(NO); }
+        if (type==EventKeyDown && code==53 && forcedCapture) { forcedCapture=NO; setCapture(NO); }
         updateModifiers(flags);
-        if (type!=12 && key) {
-            keys[key/8] = (uint8_t)((keys[key/8]&~(1u<<(key%8))) | ((type==10)<<(key%8)));
-        }
+        if (type!=EventFlagsChanged && key) setStateBit(keys, key, type==EventKeyDown);
         sendKeyboard();
         return key ? nil : event;
     }
 #if GameNativeMenuButtons
     // Let the native UI own the complete down/drag/up sequence in menus.
-    if (!captured && (type==1 || type==2 || type==3 || type==4 ||
-                      type==6 || type==7 || type==25 || type==26 || type==27)) return event;
+    if (!captured && (button || (motion && type!=EventMouseMoved))) return event;
 #endif
     ZZZHostEvent *view=[window contentView];
     CGRect bounds=view.bounds;
@@ -108,7 +109,7 @@ static id handleEvent(ZZZHostEvent *event) {
     if (bounds.size.width<=0 || bounds.size.height<=0 || width<=0 || height<=0) return event;
     float scaleX=width/bounds.size.width, scaleY=height/bounds.size.height;
     // Precise gesture events can carry a stale location; use the actual window cursor.
-    CGPoint point=type==22 ? [window mouseLocationOutsideOfEventStream] : event.locationInWindow;
+    CGPoint point=scroll ? [window mouseLocationOutsideOfEventStream] : event.locationInWindow;
     if ([view respondsToSelector:@selector(convertPoint:fromView:)]) {
         point=[view convertPoint:point fromView:nil];
     }
@@ -120,7 +121,7 @@ static id handleEvent(ZZZHostEvent *event) {
                 NSProcessInfo.processInfo.systemUptime,ignoreMotionUntil)) return nil;
         mouseState.dx=(float)event.deltaX*scaleX;
         mouseState.dy=-(float)event.deltaY*scaleY;
-    } else if (type==22) {
+    } else if (scroll) {
         BOOL precise=event.hasPreciseScrollingDeltas;
         if (precise && (event.phase & (1u | 16u))) {
             scrollRemainderX=scrollRemainderY=0;
@@ -131,7 +132,6 @@ static id handleEvent(ZZZHostEvent *event) {
             scrollRemainderX=scrollRemainderY=0;
         }
         if (mouseState.sx==0 && mouseState.sy==0) return nil;
-        if (precise) emittedSteps++;
         wheelEvent=nativeWheelEvent(event, window, mouseState.sx, mouseState.sy);
         if (precise && wheelEvent && ![wheelEvent hasPreciseScrollingDeltas]) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -144,22 +144,26 @@ static id handleEvent(ZZZHostEvent *event) {
         if (!sawScroll && (mouseState.sx!=0 || mouseState.sy!=0)) {
             sawScroll=YES; note("Nonzero local scroll event received");
         }
-        queuedScrolls++;
     } else {
-        NSInteger button=event.buttonNumber;
-        if (button>=0 && button<5) {
-            BOOL down=(type==1 || type==3 || type==25);
-            mouseState.buttons=(uint16_t)((mouseState.buttons&~(1u<<button)) | (down<<button));
+        NSInteger buttonNumber=event.buttonNumber;
+        if (buttonNumber>=0 && buttonNumber<5) {
+            BOOL down=isButtonDown(type);
+            mouseState.buttons=(uint16_t)((mouseState.buttons&~(1u<<buttonNumber)) | (down<<buttonNumber));
             if (down) {
                 NSInteger clicks=[event respondsToSelector:@selector(clickCount)] ? [event clickCount] : 1;
                 mouseState.clicks=(uint16_t)(clicks>0 ? (clicks>UINT16_MAX ? UINT16_MAX : clicks) : 1);
+                static BOOL reportedCapturedButton;
+                if (captured && !reportedCapturedButton) {
+                    reportedCapturedButton=YES;
+                    note("Captured mouse button forwarded to Unity");
+                }
             } else {
                 mouseState.clicks=0;
             }
         }
     }
     sendMouse();
-    if (type==22) return wheelEvent;
+    if (scroll) return wheelEvent;
     return captured ? nil : event;
 }
 

@@ -27,17 +27,24 @@ Before changing address-dependent behavior, review the [README](README.md),
   initial Endfield research builds.
 - `src/InputSystemStatics.h`: flat or per-class static storage for Input System
   devices. Endfield uses separate IL2CPP class storage; ZZZ uses flat storage.
-- `src/InputState.h`, `src/Scroll.h`, `src/NativeWheel.h` and
-  `src/MousePresence.h`: shared event and state handling.
+- `src/InputState.h`, `src/Scroll.h`, `src/NativeWheel.h`, `src/KeyMap.h`,
+  `src/Capture.h` and `src/MousePresence.h`: shared event and state handling.
+- `src/TextInput.h` and `src/PointerLock.h`: UIKit text-focus detection and
+  restoring Unity's pointer lock around PlayTools.
+- `src/ZZZPlugin.m`, `src/ZZZResolver.mm`: the ZZZ PlayCover plugin, which
+  resolves the ZZZ signature contract in-process and patches UnityFramework in
+  memory. Its resolver mirrors the ZZZ subset of `signatures.py`; change both
+  together.
 - `src/EventRouting.h`: game-window and native text-responder filtering.
 - `src/EventHandler.h`: shared event dispatch, input release and modifier handling;
   tested with fake host events and backend callbacks.
 - `patch.py`, `build.sh`: profile selection, binary editing, Mach-O linking,
   signing, backup, rollback, status and restoration.
+- `backups.py`: compressed reverse diffs of the original Unity framework.
 - `patches/`: optional PlayTools source changes, separate from game profiles.
 - `tests/`: synthetic installer/profile checks and native event checks.
-- `macho.py` and `bridge_registry.py`: shared Mach-O dylib ownership and
-  install state, kept compatible with the ZZMI Metal repo's copies.
+- `macho.py` and `bridge_registry.py`: Mach-O load-command editing and the
+  bridge's executable/signature install state beside the app bundle.
 
 ## Profile and binary invariants
 
@@ -62,9 +69,9 @@ Before changing address-dependent behavior, review the [README](README.md),
    recovery may accept either recorded version, but must reject unknown files.
 6. Test-only profiles require explicit selection and must remain excluded from
    automatic app matching.
-7. Keep bridge load commands independently owned. Restoring the native input
-   patch must preserve `ZZMIMetal.dylib` and update the shared registry. Keep
-   `macho.py` and `bridge_registry.py` synchronized with the ZZMI Metal repo.
+7. Record every executable and signature change in the bridge registry, and
+   restore only to the registered baseline. Changes made outside a registered
+   install must stop the installer.
 8. Do not commit proprietary binaries, metadata or disassembly dumps, runtime
    account logs, installation backups, build output, personal paths or
    credentials. Retain the license notice for the optional PlayTools patch.

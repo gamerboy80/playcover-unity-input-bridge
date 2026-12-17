@@ -11,6 +11,7 @@ import shutil
 import tempfile
 from unittest.mock import patch
 
+from macho import add_dylib
 from profiles import load_profile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +43,7 @@ class PatchTests(unittest.TestCase):
             install.assert_called_once_with(app.resolve(), profile, local)
 
     def test_unknown_version_resolution_keeps_explicit_version_selection_strict(self):
-        for game in ('zzz', 'hsr', 'hsr-test'):
+        for game in ('zzz', 'hsr', 'hsr-test', 'endfield'):
             source = load_profile(game)
             detected = copy.deepcopy(source)
             detected.update(id=source['bundle_id'] + '-9.9.9-auto', version='9.9.9')
@@ -62,6 +63,31 @@ class PatchTests(unittest.TestCase):
                                 module.main()
                             resolve.assert_not_called()
                             install.assert_not_called()
+
+    def test_auto_profile_naming_for_test_only_signature_template(self):
+        source = load_profile('endfield')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app, _ = self.fake_app(root, copy.deepcopy(source))
+            metadata = app / 'Data/Managed/Metadata/global-metadata.dat'
+            metadata.parent.mkdir(parents=True)
+            metadata.write_bytes(b'metadata')
+            contracts = root / 'signatures'
+            contracts.mkdir()
+            (contracts / (source['bundle_id'] + '.json')).write_text('{}')
+            resolved = copy.deepcopy(source)
+            resolved['resolution'] = {'contract_sha256': 'b' * 64}
+            with patch.object(module, 'ROOT', root), \
+                    patch.object(module, 'applied_profile', return_value=None), \
+                    patch('signatures.resolve_profile', return_value=resolved) as resolve:
+                profile = module.resolve_app_profile(app, module.read_app_info(app), source)
+            revision = 'b' * 12
+            expected_id = f'{source["bundle_id"]}-{source["version"]}-platform-pc-settings-auto-{revision}-test'
+            self.assertEqual(profile['id'], expected_id)
+            saved = root / '.local/profiles' / (expected_id + '.json')
+            self.assertTrue(saved.is_file())
+            self.assertEqual(json.loads(saved.read_text())['id'], expected_id)
+            resolve.assert_called_once()
 
     def test_apply_alias_uses_the_reviewed_variant_for_an_older_version(self):
         for alias in ('zzz', 'zzz-test', 'hsr', 'hsr-test'):
@@ -104,6 +130,7 @@ class PatchTests(unittest.TestCase):
             shutil.copy2(app / main, backup / main)
             shutil.copytree(app / '_CodeSignature', backup / '_CodeSignature')
             original = {path: module.digest(backup / path) for path in (binary, main)}
+            original.update(module.signature_hashes(backup))
             (local / 'state.json').write_text(json.dumps({
                 'profile': profile['id'], 'app': str(app), 'original': original,
                 'installed': {}, 'status': 'restored',
@@ -116,67 +143,10 @@ class PatchTests(unittest.TestCase):
             state = json.loads((local / 'state.json').read_text())
             self.assertEqual(state['status'], 'installed')
             self.assertEqual({p: state['original'][p] for p in original}, original)
-            self.assertEqual({p: state['original'][p] for p in module.signature_hashes(backup, profile)},
-                             module.signature_hashes(backup, profile))
+            self.assertEqual({p: state['original'][p] for p in module.signature_hashes(backup)},
+                             module.signature_hashes(backup))
             self.assertFalse((backup / binary).exists())
             self.assertEqual(module.hashlib.sha256(module.original_framework(app, profile, local)).hexdigest(), backup_hash)
-
-    def test_input_restore_preserves_zzmi_installed_before_it(self):
-        profile = copy.deepcopy(load_profile())
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            app, _ = self.fake_app(root, profile)
-            _, _, main = module.app_paths(profile)
-            metal_path = module.bridge_registry.OWNERS['zzmi-metal']
-            (app / main).write_bytes(module.add_dylib(bytearray((app / main).read_bytes()), metal_path))
-            (app / 'Frameworks/ZZMIMetal.dylib').write_bytes(b'metal bridge')
-            module.bridge_registry.load(app, profile['bundle_id'], profile['version'], main)
-            local = root / '.local' / profile['id']
-            with patch.object(module, 'ROOT', root), patch.object(module, 'closed'), \
-                    patch.object(module, 'build'), patch.object(module, 'run'), \
-                    patch.object(module, 'clone_app', side_effect=lambda source, target: shutil.copytree(source, target, symlinks=True)):
-                module.install(app, profile, local)
-                state = json.loads((local / 'state.json').read_text())
-                self.assertTrue(module.has_dylib((app / main).read_bytes(), module.LOAD_PATH))
-                module.restore(app, state, profile, local)
-            final = (app / main).read_bytes()
-            self.assertFalse(module.has_dylib(final, module.LOAD_PATH))
-            self.assertTrue(module.has_dylib(final, metal_path))
-            self.assertTrue((app / 'Frameworks/ZZMIMetal.dylib').is_file())
-
-    def test_input_restore_preserves_zzmi_installed_after_it(self):
-        profile = copy.deepcopy(load_profile())
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            app, _ = self.fake_app(root, profile)
-            _, _, main = module.app_paths(profile)
-            local = root / '.local' / profile['id']
-            with patch.object(module, 'ROOT', root), patch.object(module, 'closed'), \
-                    patch.object(module, 'build'), patch.object(module, 'run'), \
-                    patch.object(module, 'clone_app', side_effect=lambda source, target: shutil.copytree(source, target, symlinks=True)):
-                module.install(app, profile, local)
-                state = json.loads((local / 'state.json').read_text())
-                registry = module.bridge_registry.load(app, profile['bundle_id'], profile['version'], main)
-                owners = module.bridge_registry.owners_in((app / main).read_bytes())
-                metal_path = module.bridge_registry.OWNERS['zzmi-metal']
-                owners['zzmi-metal'] = metal_path
-                with tempfile.TemporaryDirectory() as stage_dir:
-                    staged = Path(stage_dir) / app.name
-                    shutil.copytree(app, staged, symlinks=True)
-                    staged_main = staged / main
-                    staged_main.write_bytes(module.bridge_registry.compose(registry, owners))
-                    shutil.copystat(app / main, staged_main)
-                    (staged / 'Frameworks/ZZMIMetal.dylib').write_bytes(b'metal bridge')
-                    module.bridge_registry.begin(registry, owners, staged)
-                    module.replace_file(staged / main, app / main)
-                    module.replace_file(staged / 'Frameworks/ZZMIMetal.dylib', app / 'Frameworks/ZZMIMetal.dylib')
-                    module.bridge_registry.finish(registry, app)
-                module.check_installed(app, state, profile)
-                module.restore(app, state, profile, local)
-            final = (app / main).read_bytes()
-            self.assertFalse(module.has_dylib(final, module.LOAD_PATH))
-            self.assertTrue(module.has_dylib(final, metal_path))
-            self.assertTrue((app / 'Frameworks/ZZMIMetal.dylib').is_file())
 
     def test_status_labels(self):
         for name in ('zzz', 'hsr', 'zzz-test', 'hsr-test'):
@@ -229,7 +199,7 @@ class PatchTests(unittest.TestCase):
 
     def test_load_command_uses_only_unused_header(self):
         source = self.executable()
-        result = module.link_library(source.copy())
+        result = add_dylib(source.copy(), module.LOAD_PATH)
         self.assertEqual(result[512:], source[512:])
         count, size = struct.unpack_from('<II', result, 16)
         self.assertEqual(count, 2)
@@ -260,15 +230,15 @@ class PatchTests(unittest.TestCase):
         source = self.executable()
         source[190] = 1
         with self.assertRaisesRegex(RuntimeError, 'padding'):
-            module.link_library(source)
+            add_dylib(source, module.LOAD_PATH)
         source = self.executable()
         struct.pack_into('<I', source, 36, 8)
         with self.assertRaisesRegex(RuntimeError, 'Truncated segment'):
-            module.link_library(source)
+            add_dylib(source, module.LOAD_PATH)
         source = self.executable()
         struct.pack_into('<I', source, 32 + 72 + 48, 192)
         with self.assertRaisesRegex(RuntimeError, 'padding'):
-            module.link_library(source)
+            add_dylib(source, module.LOAD_PATH)
 
     def fake_app(self, root, profile):
         app = root / 'game.app'
@@ -330,49 +300,11 @@ class PatchTests(unittest.TestCase):
                 self.assertEqual((app / main).read_bytes(), original_main)
                 self.assertFalse((app / module.LIBRARY).exists())
 
-    def test_legacy_state_is_reused_only_for_matching_original(self):
-        profile = load_profile()
-        with tempfile.TemporaryDirectory() as tmp, patch.object(module, 'ROOT', Path(tmp)):
-            local = Path(tmp) / '.local'
-            local.mkdir()
-            (local / 'state.json').write_text(json.dumps({
-                'original': {profile['framework_binary']: profile['original_sha256']},
-            }))
-            self.assertEqual(module.local_directory(profile), local)
-            other = dict(profile, id='other-game-1.0', original_sha256='0' * 64)
-            self.assertEqual(module.local_directory(other), local / other['id'])
-            with self.assertRaisesRegex(RuntimeError, 'Profile does not match'):
-                module.check_installed(Path('/unused'), {'original': {}}, profile)
-
-    def test_alias_state_is_preserved_and_duplicate_states_are_rejected(self):
-        profile = copy.deepcopy(load_profile('hsr'))
-        with tempfile.TemporaryDirectory() as tmp, patch.object(module, 'ROOT', Path(tmp)):
-            app, _ = self.fake_app(Path(tmp), profile)
-            _, _, main = module.app_paths(profile)
-            (app / main).write_bytes(module.link_library(bytearray((app / main).read_bytes())))
-            (app / module.LIBRARY).write_bytes(b'input bridge')
-            module.bridge_registry.load(app, profile['bundle_id'], profile['version'], main)
-            local = Path(tmp) / '.local' / 'hsr'
-            local.mkdir(parents=True)
-            state = {'profile': 'hsr', 'app': str(app),
-                     'installed': {**module.signature_hashes(app, profile),
-                                   main: module.digest(app / main),
-                                   module.LIBRARY: module.digest(app / module.LIBRARY)},
-                     'original': {profile['framework_binary']: profile['original_sha256']}}
-            (local / 'state.json').write_text(json.dumps(state))
-            self.assertEqual(module.local_directory(profile), local)
-            module.check_installed(app, state, profile)
-            canonical = local.parent / profile['id']
-            canonical.mkdir()
-            (canonical / 'state.json').write_text(json.dumps(state))
-            with self.assertRaisesRegex(RuntimeError, 'Multiple matching'):
-                module.local_directory(profile)
-
     def test_rejects_wrong_architecture(self):
         source = self.executable()
         struct.pack_into('<I', source, 4, 0x1000007)
         with self.assertRaisesRegex(RuntimeError, 'arm64'):
-            module.link_library(source)
+            add_dylib(source, module.LOAD_PATH)
 
     def test_corrupt_state_raises_readable_error(self):
         profile = load_profile()
@@ -382,10 +314,12 @@ class PatchTests(unittest.TestCase):
             state_path = state_dir / 'state.json'
             state_path.write_text('{not valid json')
             with self.assertRaisesRegex(RuntimeError, "Couldn't read saved patch information"):
-                module.local_directory(profile)
+                module.read_state(state_path)
             state_path.write_text('[]')
             with self.assertRaisesRegex(RuntimeError, 'unexpected format'):
-                module.local_directory(profile)
+                module.read_state(state_path)
+            with self.assertRaisesRegex(RuntimeError, 'Profile does not match'):
+                module.check_installed(Path('/unused'), {'original': {}}, profile)
 
     def test_applied_profile_rejects_installed_plus_changed_conflict(self):
         primary = load_profile('zzz')
@@ -397,7 +331,7 @@ class PatchTests(unittest.TestCase):
                 ]):
             app, _ = self.fake_app(Path(tmp), primary)
             _, _, main = module.app_paths(primary)
-            (app / main).write_bytes(module.link_library(bytearray((app / main).read_bytes())))
+            (app / main).write_bytes(add_dylib(bytearray((app / main).read_bytes()), module.LOAD_PATH))
             (app / module.LIBRARY).write_bytes(b'input bridge')
             module.bridge_registry.load(app, primary['bundle_id'], primary['version'], main)
             primary_dir = Path(tmp) / '.local' / primary['id']
@@ -406,7 +340,7 @@ class PatchTests(unittest.TestCase):
                 'profile': primary['id'],
                 'app': str(app),
                 'status': 'installed',
-                'installed': {**module.signature_hashes(app, primary),
+                'installed': {**module.signature_hashes(app),
                               main: module.digest(app / main),
                               module.LIBRARY: module.digest(app / module.LIBRARY)},
                 'original': {primary['framework_binary']: primary['original_sha256']},

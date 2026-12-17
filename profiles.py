@@ -14,11 +14,12 @@ PROFILE_ALIASES = {
     'zzz-3.4.0': DEFAULT_PROFILE,
     'zzz-3.3.1': 'com.HoYoverse.Nap-3.3.1',
     'hsr': 'com.HoYoverse.hkrpgoversea-4.7.0',
-    'endfield': 'com.gryphline.endfield.ios-1.6.3',
+    'endfield': 'com.gryphline.endfield.ios-1.7.2',
     'zzz-test': 'com.HoYoverse.Nap-3.4.0-platform-pc-settings-test',
     'hsr-test': 'com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test',
 }
-AUTO_ALIASES = {'zzz', 'zzz-test', 'hsr', 'hsr-test'}
+# Unversioned aliases follow the installed app's version and may resolve a new build.
+AUTO_ALIASES = {alias for alias in PROFILE_ALIASES if not re.search(r'\d', alias)}
 ADDRESS_NAMES = {
     'Statics', 'NewString', 'AddDevice', 'MouseMakeCurrent', 'NativeTime',
     'QueueInputEvent', 'ScreenWidth', 'ScreenHeight', 'CursorLock', 'CursorVisible',
@@ -32,9 +33,15 @@ LEGACY_ADDRESSES = {'ScrollWrapperReturn','UIScrollReturn','ScreenWidth','Screen
     'KeySlot','KeyDownSlot','KeyUpSlot','AnyKeySlot','AnyKeyDownSlot','MousePositionSlot','MouseScrollSlot','MouseButtonSlot',
     'MouseButtonDownSlot','MouseButtonUpSlot','AxisSlot','AxisRawSlot','LegacyMousePresentSlot'}
 
-OPTIONAL_ADDRESSES = {'GetMouseProcessing', 'MouseProcessingEnabled', 'ReadProcessedScroll',
-                      'LegacyMousePresent', 'LegacyMousePresentSlot', 'ResolveICall', 'ReadVector2',
+OPTIONAL_ADDRESSES = {'LegacyMousePresentSlot', 'ResolveICall',
                       'CameraManagerType', 'CameraInput', 'CameraStaticOffset'}
+# Diagnostic-only addresses that older generated profiles still carry; ignored on load.
+RETIRED_ADDRESSES = {'GetMouseProcessing', 'MouseProcessingEnabled', 'ReadProcessedScroll',
+                     'ReadVector2', 'LegacyMousePresent'}
+
+
+def contract_sha256(contract):
+    return hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
 
 
 def require(condition, message):
@@ -160,6 +167,8 @@ def load_profile(profile_id=DEFAULT_PROFILE):
     except json.JSONDecodeError as error:
         raise RuntimeError(f"Profile '{profile_id}' contains invalid JSON: {error}") from error
     try:
+        for name in RETIRED_ADDRESSES:
+            data['bridge']['addresses'].pop(name, None)
         return validate(data, profile_id)
     except (KeyError, TypeError, ValueError) as error:
         raise RuntimeError(f"Profile '{profile_id}' is incomplete or invalid: {error}") from error
@@ -192,7 +201,7 @@ def select_profile(info, profile_id=None):
     if not reviewed and matches and (test_only or len(matches) > 1):
         contract = ROOT / 'signatures' / (info.get('CFBundleIdentifier', '') + '.json')
         if contract.is_file():
-            expected = hashlib.sha256(json.dumps(json.loads(contract.read_text()), sort_keys=True).encode()).hexdigest()
+            expected = contract_sha256(json.loads(contract.read_text()))
             matches = [p for p in matches if p.get('resolution', {}).get('contract_sha256') == expected]
     identity = f"{info.get('CFBundleIdentifier', '?')} {info.get('CFBundleShortVersionString', '?')}"
     if not matches:

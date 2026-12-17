@@ -5,7 +5,7 @@ builds running under PlayCover. A native bridge forwards macOS keyboard, mouse
 and trackpad events to Unity. Exact-build profiles describe the game patches,
 binary identity and native input ABI.
 
-The project is experimental. Reviewed profiles cover the builds below. ZZZ and HSR also
+The project is experimental. Reviewed profiles cover the builds below. ZZZ, HSR and Endfield also
 have automatic mapping detection for compatible updates. Game files are not
 included or distributed.
 
@@ -17,16 +17,16 @@ included or distributed.
 | Zenless Zone Zero 3.4.0 | [`zzz-test`](profiles/com.HoYoverse.Nap-3.4.0-platform-pc-settings-test.json) | Unity Input System | Test profile with the game's native graphics menu. PC graphics menu unavailable in testing. |
 | Honkai: Star Rail 4.7.0 | [`hsr`](profiles/com.HoYoverse.hkrpgoversea-4.7.0.json) | Unity legacy input / InControl | Static verification complete, gameplay verification pending |
 | Honkai: Star Rail 4.7.0 | [`hsr-test`](profiles/com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test.json) | Unity legacy input / InControl | Experimental PC app platform and graphics menu. Runtime checks pending. |
-| Arknights: Endfield 1.6.3 | [`com.gryphline.endfield.ios-1.6.3`](profiles/com.gryphline.endfield.ios-1.6.3.json) | Unity Input System + legacy input | Experimental; WASD, capture, mouse look and menu clicks validated |
+| Arknights: Endfield 1.7.2 | [`endfield`](profiles/com.gryphline.endfield.ios-1.7.2.json) | Unity Input System + legacy input | Experimental test profile; static verification complete, runtime validation pending. Automatic detection with `--profile endfield`. |
 
 Test-only profiles require explicit selection and are excluded from automatic
 app matching. Validation applies only to the listed binary versions. See
 [ZZZ analysis](docs/games/zzz.md) and [HSR analysis](docs/games/hsr.md) for details and
 remaining limitations.
 
-The [profile archive](profiles/archive/) contains ZZZ 3.3.0, ZZZ 3.3.1 and HSR
-4.6.0, including their test variants. Existing profile IDs still work for
-older installations and restoration.
+The [profile archive](profiles/archive/) contains ZZZ 3.3.0, ZZZ 3.3.1, HSR
+4.6.0 and Endfield 1.6.3, including their test variants. Existing profile IDs
+still work for older installations and restoration.
 
 ## Requirements
 
@@ -89,12 +89,14 @@ python3 patch.py apply --profile hsr --app '/path/to/Honkai: Star Rail.app'
 The app's bundle ID, version, executable and original framework must match the
 selected profile. Test profiles require explicit selection with `--profile`.
 
-For a ZZZ or HSR update without a reviewed profile, `apply --profile zzz` or
-`apply --profile hsr` tries to find the required methods and input mappings
-automatically. ZZZ and HSR combine managed method lookup with native signatures.
-ZZZ follows register chains to recover device fields. HSR identifies input
-callbacks by managed name on newer builds and verifies the targets of calls
-before editing cursor and menu behavior. An ambiguous
+For a ZZZ, HSR or Endfield update without a reviewed profile, `apply --profile zzz`,
+`apply --profile hsr` or `apply --profile endfield` tries to find the required
+methods and input mappings automatically. ZZZ and HSR combine managed method
+lookup with native signatures. ZZZ follows register chains to recover device
+fields. HSR identifies input callbacks by managed name on newer builds and
+verifies the targets of calls before editing cursor and menu behavior. Endfield
+reads standard IL2CPP v29 metadata, verifies cached legacy callback wrappers and
+type-static chains, and checks its native helpers and patch sites. An ambiguous
 or missing match stops installation. Successful detection saves an exact-build
 profile under `.local/profiles/`, so status, update and restore keep working.
 Detection verifies the supported input ABI; gameplay on a new build still needs
@@ -106,17 +108,19 @@ To check detection and save its report without changing game files:
 python3 patch.py resolve --app '/path/to/Zenless Zone Zero.app'
 python3 patch.py resolve --profile zzz-test --app '/path/to/Zenless Zone Zero.app'
 python3 patch.py resolve --profile hsr --app '/path/to/Honkai Star Rail.app'
+python3 patch.py resolve --profile endfield --app '/path/to/Arknights: Endfield.app'
 ~~~
 
-Automatic detection covers the examined ZZZ metadata layouts and HSR native
-signature contract. A changed metadata format, native code shape or input backend
-can require a resolver update. See
+Automatic detection covers the examined ZZZ metadata layouts, HSR native
+signature contract and Endfield IL2CPP v29/native contract. A changed metadata
+format, native code shape or input backend can require a resolver update. See
 [signature detection](docs/signatures.md) for the checks and limitations.
 
 The standard PlayCover app locations are under
 `~/Library/Containers/io.playcover.PlayCover/Applications/`. Short profile names
-are `zzz`, `hsr`, `zzz-test`, `hsr-test` and `endfield`. Endfield currently requires
-explicit selection with `--profile endfield`; see its [porting notes](docs/games/endfield.md).
+are `zzz`, `hsr`, `zzz-test`, `hsr-test` and `endfield`. Endfield's reviewed
+1.7.2 profile is test-only, so automatic detection uses explicit
+`--profile endfield` selection; see its [porting notes](docs/games/endfield.md).
 
 ## Inspect, update and restore
 
@@ -139,7 +143,7 @@ A verified backup can be reused when applying that profile again.
 After a clean reinstall of the same build, run `apply` as usual. The installer
 checks the live framework, executable, bridge files and signature. If PlayCover
 re-signed the same code and removed all bridges, `status` reports the game as
-unpatched and `apply` refreshes the shared ownership record automatically.
+unpatched and `apply` refreshes the bridge registry automatically.
 Keep the backup and registry for rollback and interrupted operations.
 
 Add `--verbose` to see profile IDs and file locations, or `--json` to print
@@ -160,12 +164,10 @@ removed between patch operations: verified re-signing of the unchanged executabl
 is accepted, plugin files are preserved, and restore rebuilds the app's resource
 signature for the current plugin set.
 
-The desktop-input patch and the separate ZZMI Metal bridge can be installed in
-either order. Each installer manages only its own load command and bridge file.
-Restoring this patch removes `NativeInputBridge.dylib` and restores its Unity
-framework edits while preserving `ZZMIMetal.dylib` if it is installed. Use
-`zzmi uninstall` to remove the model bridge independently. Both tools keep their
-shared ownership record in `.PlayCoverPatchRegistry` beside the app bundle.
+The installer records the executable's baseline and signature state in
+`.PlayCoverPatchRegistry` beside the app bundle. Restoring removes
+`NativeInputBridge.dylib` and its load command and restores the Unity framework
+edits.
 
 Only one install, update or restore operation should run at a time. Builds are
 stored under `build/<profile-id>/`.
@@ -220,9 +222,9 @@ automation.
 ## Distribution and diagnostics
 
 Game binaries, metadata dumps, installation backups and runtime logs are local
-artifacts and must not be committed. Diagnostic logs contain aggregate bridge
-state and scroll counters; they do not record key identities or pointer
-coordinates. Logs are stored in the app container under
+artifacts and must not be committed. Logs record one-time setup and capture
+events, cursor-lock changes and failures; they do not record key identities or
+pointer coordinates. Logs are stored in the app container under
 `Data/Documents/LogDir/NativeInputBridge.log`.
 
 Original project code and documentation are licensed under the [MIT License](LICENSE).

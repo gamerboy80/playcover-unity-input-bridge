@@ -90,7 +90,7 @@ class ProfileTests(unittest.TestCase):
     def test_legacy_supplement_requires_callbacks_and_scroll_scale(self):
         profile=copy.deepcopy(load_profile('endfield'))
         self.assertIn('#define GameLegacySupplement 1', generate_header(profile))
-        self.assertIn('#define GameLegacyButtons 0', generate_header(profile))
+        self.assertIn('#define GameLegacyButtons 1', generate_header(profile))
         invalid=copy.deepcopy(profile)
         invalid['bridge']['legacy_buttons']='false'
         with self.assertRaisesRegex(RuntimeError, 'legacy_buttons'):

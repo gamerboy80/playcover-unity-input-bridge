@@ -124,9 +124,8 @@ Tests exercise key translation/releases, per-frame button/scroll state, callback
 installation and native fallback. Both backends build with warnings as errors.
 Initialization and synthetic tests do not establish physical gameplay success.
 
-The legacy backend logs at most 60 aggregate diagnostic lines, one per five
-seconds: event/state writes, getter reads, nonzero returns and hook integrity.
-No key identities, text or pointer coordinates are logged.
+The bridge log records one-time setup events and failures only. No key
+identities, text or pointer coordinates are logged.
 
 HSR's MouseBindingSource static constructor (`0xc1d1bf0`) initializes four scales
 at static storage `0x15a58cc0 + 0x56b0` to 0.05. Its scroll binding reads the
@@ -184,9 +183,9 @@ still need to be tested together. The profile requires explicit selection.
 ## Automatic signature resolution
 
 The contract `signatures/com.HoYoverse.hkrpgoversea.json` resolves both regular
-and PC/settings profiles. It uses managed names for 4.7.0 and retains the
-native rules for the verified 4.6.0 binary. Both paths decode writable callback
-slots and verify the return sites for UI scroll normalization.
+and PC/settings profiles from managed names (4.7.0 and later). It decodes
+writable callback slots and verifies the return sites for UI scroll
+normalization. Archived 4.6.0 keeps its exact profile.
 
 Run `python3 patch.py resolve --profile hsr --app APP` to save an exact-build
 profile without modifying the app. Use `hsr-test` for the experimental variant.

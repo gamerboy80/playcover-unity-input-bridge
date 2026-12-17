@@ -27,10 +27,6 @@ static BOOL ready=YES, captured, forcedCapture, editing;
 static bool discardFirstMotion;
 static double ignoreMotionUntil, scrollRemainderX, scrollRemainderY;
 static BOOL sawPreciseScroll, sawScroll;
-static unsigned preciseEvents, wheelEvents, emittedSteps, queuedScrolls;
-#if !GameLegacyBackend
-static BOOL tracePending;
-#endif
 static uintptr_t slide;
 static uint8_t keys[14];
 static MouseState mouseState;
@@ -148,7 +144,7 @@ int main(void) {
         scroll.scrollingDeltaY=64;
         scrollRemainderX=scrollRemainderY=10;
         assert(handleEvent(scroll)==nil && mouseWrites==before);
-        assert(scrollRemainderX==0 && scrollRemainderY==0 && emittedSteps==0);
+        assert(scrollRemainderX==0 && scrollRemainderY==0);
         scroll.momentumPhase=4;
         assert(handleEvent(scroll)==nil && mouseWrites==before);
         scroll.momentumPhase=8;
@@ -159,15 +155,15 @@ int main(void) {
         assert(handleEvent(scroll)==nil && mouseWrites==before);
         scroll.phase=2;
         assert(handleEvent(scroll)==nil && mouseWrites==before);
-        assert(emittedSteps==1 && queuedScrolls==0 && nativeDispatches==0);
+        assert(nativeDispatches==0 && deliveredScroll==0);
         dispatch_async(dispatch_get_main_queue(), ^{
             assert(mouseWrites==before+1 && deliveredScroll==120);
-            assert(queuedScrolls==1 && wheelEvents==1 && nativeDispatches==1);
+            assert(nativeDispatches==1);
 
             // Editing text must pass scroll, mouse clicks/motion and orphaned keyUp cleanly.
             unsigned kbBefore=keyboardWrites, mouseBefore=mouseWrites;
-            unsigned wheelBefore=wheelEvents, preciseBefore=preciseEvents;
-            unsigned stepsBefore=emittedSteps, queuedBefore=queuedScrolls;
+            float scrollBefore=deliveredScroll;
+            unsigned dispatchesBefore=nativeDispatches;
             editing=YES; captured=forcedCapture=YES;
             mouseState.buttons=1; mouseState.clicks=1;
             scrollRemainderX=scrollRemainderY=6;
@@ -180,8 +176,7 @@ int main(void) {
             assert(handleEvent(scroll)==scroll);
             scroll.hasPreciseScrollingDeltas=NO; scroll.scrollingDeltaY=2;
             assert(handleEvent(scroll)==scroll);
-            assert(wheelEvents==wheelBefore && preciseEvents==preciseBefore);
-            assert(emittedSteps==stepsBefore && queuedScrolls==queuedBefore);
+            assert(deliveredScroll==scrollBefore && nativeDispatches==dispatchesBefore);
             assert(mouseWrites==mouseBefore+1);
 
             ZZZHostEvent *drag=[ZZZHostEvent new];

@@ -1,4 +1,5 @@
-"""Shared ownership state for independently installed PlayCover bridge dylibs."""
+"""Install state for the input bridge's executable load command and app signatures."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -9,19 +10,15 @@ import tempfile
 
 from macho import add_dylib, dylibs, executable_content, remove_dylib
 
-OWNERS = {
-    'native-input': '@executable_path/Frameworks/NativeInputBridge.dylib',
-    'zzmi-metal': '@executable_path/Frameworks/ZZMIMetal.dylib',
-}
+# The persisted `owners` map keeps its original shape so existing registries stay valid.
+OWNER = 'native-input'
+LOAD_PATH = '@executable_path/Frameworks/NativeInputBridge.dylib'
+OWNERS = {OWNER: LOAD_PATH}
 SCHEMA_VERSION = 1
 
 
-def _sha256(data):
-    return hashlib.sha256(data).hexdigest()
-
-
 def _digest(path):
-    return _sha256(path.read_bytes())
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _root(app, bundle_id, version):
@@ -32,7 +29,15 @@ def _root(app, bundle_id, version):
     return parent / f'{bundle_id}-{version}' / key
 
 
-def _lock(root):
+def _check_paths(root):
+    if any(path.is_symlink() for path in (root.parent.parent, root.parent, root)):
+        raise RuntimeError('The PlayCover bridge registry cannot contain symbolic links.')
+    if (root / 'state.json').is_symlink():
+        raise RuntimeError('Bridge registry state cannot be a symbolic link.')
+
+
+@contextmanager
+def _locked(root):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     if root.is_symlink():
@@ -42,10 +47,14 @@ def _lock(root):
         raise RuntimeError('The PlayCover bridge registry lock cannot be a symbolic link.')
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     fcntl.flock(descriptor, fcntl.LOCK_EX)
-    return descriptor
+    try:
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
 
 
-def _signature_hashes(app):
+def signature_hashes(app):
     result = {}
     for directory in app.rglob('_CodeSignature'):
         if directory.is_symlink() or not directory.is_dir():
@@ -61,38 +70,41 @@ def _capture(app, main_relative):
     main = app / main_relative
     if main.is_symlink() or not main.is_file():
         raise RuntimeError(f'Game executable is missing or unsafe: {main_relative}')
-    return {'main_sha256': _digest(main), 'signatures': _signature_hashes(app)}
+    return {'main_sha256': _digest(main), 'signatures': signature_hashes(app)}
+
+
+def _stored(registry):
+    return {key: value for key, value in registry.items() if key != 'root'}
+
+
+def _latest(registry):
+    return json.loads((Path(registry['root']) / 'state.json').read_text(encoding='utf-8'))
 
 
 def _save(registry):
     root = Path(registry['root'])
-    if any(path.is_symlink() for path in (root.parent.parent, root.parent, root)):
-        raise RuntimeError('The PlayCover bridge registry cannot contain symbolic links.')
+    _check_paths(root)
     root.mkdir(parents=True, exist_ok=True)
-    path = root / 'state.json'
-    if path.is_symlink():
-        raise RuntimeError('Bridge registry state cannot be a symbolic link.')
     fd, name = tempfile.mkstemp(prefix='.state-', dir=root)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as output:
-            json.dump({key: value for key, value in registry.items() if key != 'root'},
-                      output, indent=2)
+            json.dump(_stored(registry), output, indent=2)
             output.write('\n')
             output.flush()
             os.fsync(output.fileno())
-        os.replace(name, path)
+        os.replace(name, root / 'state.json')
     finally:
         Path(name).unlink(missing_ok=True)
 
 
+def _valid_owners(owners):
+    return isinstance(owners, dict) and all(OWNERS.get(owner) == path for owner, path in owners.items())
+
+
 def _state_allowed(actual, state):
-    candidates = [state['current']]
-    if state.get('pending'):
-        candidates.extend((state['pending']['previous'], state['pending']['planned']))
-    for candidate in candidates:
-        if actual == candidate:
-            return True
     pending = state.get('pending')
+    if actual == state['current'] or (pending and actual in (pending['previous'], pending['planned'])):
+        return True
     if not pending or actual.get('main_sha256') not in (
             pending['previous']['main_sha256'], pending['planned']['main_sha256']):
         return False
@@ -107,7 +119,7 @@ def _refresh_resigned(app, actual, registry, *, reinstall=False):
     previous = registry['current']
     if registry.get('pending') or actual['main_sha256'] == previous['main_sha256']:
         return False
-    # Only the app seal may change; nested bundle signatures remain independently owned.
+    # Only the app seal may change; nested bundle signatures must match the record.
     nested = lambda state: {p: h for p, h in state['signatures'].items()
                             if p != '_CodeSignature/CodeResources'}
     if not reinstall and nested(actual) != nested(previous):
@@ -117,39 +129,30 @@ def _refresh_resigned(app, actual, registry, *, reinstall=False):
             compose(registry, owners)):
         return False
     # PlayCover can leave resource entries for removed plugins. Check signed code here;
-    # installers retain their binary hash guards and re-seal resources in the staged app.
+    # the installer retains its binary hash guards and re-seals resources in the staged app.
     options = [] if reinstall else ['--ignore-resources']
     result = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', *options, str(app)],
                             capture_output=True)
     if result.returncode:
         return False
-    descriptor = _lock(registry['root'])
-    try:
-        latest = json.loads((Path(registry['root']) / 'state.json').read_text(encoding='utf-8'))
-        if (latest != {key: value for key, value in registry.items() if key != 'root'} or
-                actual != _capture(app, registry['main_relative'])):
+    with _locked(registry['root']):
+        if _latest(registry) != _stored(registry) or actual != _capture(app, registry['main_relative']):
             raise RuntimeError('The app or bridge registry changed during signature validation. Retry the operation.')
         registry['owners'] = owners
         registry['current'] = actual
         _save(registry)
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
     return True
 
 
 def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall=False):
     app = Path(app).resolve()
     root = _root(app, bundle_id, version)
-    if any(path.is_symlink() for path in (root.parent.parent, root.parent, root)):
-        raise RuntimeError('The PlayCover bridge registry cannot contain symbolic links.')
+    _check_paths(root)
     path = root / 'state.json'
-    if path.is_symlink():
-        raise RuntimeError('Bridge registry state cannot be a symbolic link.')
     if not path.exists() and not create:
         return None
     if path.exists():
-        if path.is_symlink() or not path.is_file():
+        if not path.is_file():
             raise RuntimeError('Bridge registry state is not a regular file.')
         if path.stat().st_size > 1024 * 1024:
             raise RuntimeError('Bridge registry state is too large to be valid.')
@@ -162,33 +165,27 @@ def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall
                 data.get('main_relative') != main_relative):
             raise RuntimeError('Bridge registry belongs to a different app build.')
         base = root / 'main.original'
-        if (base.is_symlink() or not base.is_file() or
-                _digest(base) != data.get('base_sha256')):
+        if base.is_symlink() or not base.is_file() or _digest(base) != data.get('base_sha256'):
             raise RuntimeError('Bridge registry baseline is missing or changed.')
         data['root'] = str(root)
         actual = _capture(app, main_relative)
-        if (not isinstance(data.get('owners'), dict) or
-                any(owner not in OWNERS or load_path != OWNERS[owner]
-                    for owner, load_path in data['owners'].items())):
-            raise RuntimeError('Bridge registry contains an unknown bridge owner.')
+        if not _valid_owners(data.get('owners')):
+            raise RuntimeError('Bridge registry contains an unknown bridge.')
         actual_owners = owners_in((app / main_relative).read_bytes())
         pending = data.get('pending')
         if pending:
-            if (not isinstance(pending, dict) or not isinstance(pending.get('owners'), dict) or
-                    any(owner not in OWNERS or load_path != OWNERS[owner]
-                        for owner, load_path in pending['owners'].items()) or
+            if (not isinstance(pending, dict) or not _valid_owners(pending.get('owners')) or
                     actual_owners not in (data['owners'], pending['owners'])):
-                raise RuntimeError('Bridge registry pending owners do not match the executable load commands.')
+                raise RuntimeError('Bridge registry pending state does not match the executable load commands.')
         elif actual_owners != data['owners']:
-            # A clean reinstall removes every bridge and restores the original nested seals.
+            # A clean reinstall removes the bridge and restores the original nested seals.
             if (allow_reinstall and not actual_owners and
-                    all(not (app / path.removeprefix('@executable_path/')).exists()
-                        for path in OWNERS.values()) and
+                    not (app / LOAD_PATH.removeprefix('@executable_path/')).exists() and
                     _refresh_resigned(app, actual, data, reinstall=True)):
                 return data
-            raise RuntimeError('Bridge registry owners do not match the executable load commands.')
+            raise RuntimeError('Bridge registry does not match the executable load commands.')
         signature_names = set(data.get('current', {}).get('signatures', {}))
-        pending = data.get('pending') or {}
+        pending = pending or {}
         signature_names.update(pending.get('previous', {}).get('signatures', {}))
         signature_names.update(pending.get('planned', {}).get('signatures', {}))
         if set(actual['signatures']) - signature_names:
@@ -200,11 +197,9 @@ def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall
     if (root / 'main.original').exists() or (root / 'main.original').is_symlink():
         raise RuntimeError('Bridge registry baseline exists without its state record.')
     current = bytearray((app / main_relative).read_bytes())
-    owners = {}
-    for owner, load_path in OWNERS.items():
-        if any(name == load_path for _, name in dylibs(current)):
-            owners[owner] = load_path
-            remove_dylib(current, load_path)
+    owners = owners_in(current)
+    if owners:
+        remove_dylib(current, LOAD_PATH)
     root.mkdir(parents=True, exist_ok=True)
     baseline = root / 'main.original'
     fd, name = tempfile.mkstemp(prefix='.main-', dir=root)
@@ -232,59 +227,42 @@ def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall
 
 
 def owners_in(binary):
-    names = {name for _, name in dylibs(binary)}
-    return {owner: path for owner, path in OWNERS.items() if path in names}
+    return dict(OWNERS) if any(name == LOAD_PATH for _, name in dylibs(binary)) else {}
 
 
 def compose(registry, owners):
-    root = Path(registry['root'])
-    baseline = bytearray((root / 'main.original').read_bytes())
-    for owner in sorted(owners):
-        path = OWNERS.get(owner)
-        if not path or owners[owner] != path:
-            raise RuntimeError(f'Unknown or invalid bridge owner: {owner}')
-        baseline = add_dylib(baseline, path)
-    return baseline
+    if not _valid_owners(owners):
+        raise RuntimeError('Unknown bridge in the requested install state.')
+    baseline = bytearray((Path(registry['root']) / 'main.original').read_bytes())
+    return add_dylib(baseline, LOAD_PATH) if owners else baseline
 
 
 def begin(registry, owners, staged_app):
-    descriptor = _lock(registry['root'])
-    try:
-        path = Path(registry['root']) / 'state.json'
-        latest = json.loads(path.read_text(encoding='utf-8'))
+    with _locked(registry['root']):
+        latest = _latest(registry)
         if latest.get('pending'):
             raise RuntimeError('A bridge install was interrupted. Restore or retry it before starting another change.')
         if latest.get('current') != registry.get('current') or latest.get('owners') != registry.get('owners'):
-            raise RuntimeError('Another bridge installer changed the app. Reload status and retry.')
-        actual = _capture(Path(registry['app']), registry['main_relative'])
-        if actual != registry['current']:
+            raise RuntimeError('Another installer changed the app. Reload status and retry.')
+        if _capture(Path(registry['app']), registry['main_relative']) != registry['current']:
             raise RuntimeError('The app changed while the bridge was being staged. No files were changed.')
         planned = _capture(Path(staged_app), registry['main_relative'])
         registry['pending'] = {'owners': owners, 'previous': registry['current'], 'planned': planned}
         _save(registry)
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
 
 
 def recover(registry, app):
     """Adopt the live side of an interrupted atomic bundle replacement."""
-    descriptor = _lock(registry['root'])
-    try:
+    with _locked(registry['root']):
         registry['owners'] = owners_in((Path(app) / registry['main_relative']).read_bytes())
         registry['current'] = _capture(Path(app), registry['main_relative'])
         registry.pop('pending', None)
         _save(registry)
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
 
 
 def finish(registry, app):
-    descriptor = _lock(registry['root'])
-    try:
-        latest = json.loads((Path(registry['root']) / 'state.json').read_text(encoding='utf-8'))
-        pending = latest.get('pending')
+    with _locked(registry['root']):
+        pending = _latest(registry).get('pending')
         if not pending:
             raise RuntimeError('No bridge change is staged in the registry.')
         actual = _capture(Path(app), registry['main_relative'])
@@ -294,6 +272,3 @@ def finish(registry, app):
         registry['current'] = actual
         registry.pop('pending', None)
         _save(registry)
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)

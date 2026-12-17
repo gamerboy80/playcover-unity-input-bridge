@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "id": "com.gryphline.endfield.ios-1.7.2",
+  "game": "Arknights: Endfield",
+  "version": "1.7.2",
+  "bundle_id": "com.gryphline.endfield.ios",
+  "executable": "Endfield",
+  "architecture": "arm64",
+  "test_only": true,
+  "framework_binary": "Frameworks/UnityFramework.framework/UnityFramework",
+  "original_sha256": "eb5c92fa5f638e63d37295d08a0583f32d6c29d50172574de786160edcea806c",
+  "patches": [
+    {
+      "name": "initial-keyboard-input",
+      "reason": "LocalDeviceInfoProvider.get_initialInputType returns keyboard enum 0; DeviceInfo.get_usingKeyboard independently compares inputType to zero. Leave platform identity unchanged.",
+      "file_offset": "0x189c490",
+      "expected": "68fe09d008a13191",
+      "replacement": "00008052c0035fd6"
+    },
+    {
+      "name": "provider-keyboard-support",
+      "reason": "Only SupportsInputType(0) keyboard branch returns true instead of requiring PC/console platform. Preserve touch, controller, invalid-value and hotfix branches.",
+      "file_offset": "0x189c514",
+      "expected": "000080d2fd7bc1a815000014",
+      "replacement": "20008052fd7bc1a8c0035fd6"
+    },
+    {
+      "name": "inlined-initial-keyboard-input",
+      "reason": "DeviceInfo.Init inlines LocalDeviceInfoProvider.get_initialInputType and otherwise retains touch enum 1 even when the getter is patched. Select verified keyboard enum 0 in that local-provider branch.",
+      "file_offset": "0x189d9e0",
+      "expected": "33008052",
+      "replacement": "13008052"
+    }
+  ],
+  "bridge": {
+    "backend": "unity-input-system-v1",
+    "static_storage": "il2cpp-types",
+    "image_suffix": "/UnityFramework.framework/UnityFramework",
+    "mouse_state_bytes": 49,
+    "addresses": {
+      "InputSystemType": "0x14e551f0",
+      "KeyboardType": "0x14e56378",
+      "MouseType": "0x14e592a0",
+      "NewString": "0xf46b824",
+      "AddDevice": "0xe55444c",
+      "MouseMakeCurrent": "0xe5677ac",
+      "NativeTime": "0xe8e15f4",
+      "QueueInputEvent": "0xe8e1690",
+      "ScreenWidth": "0xe851158",
+      "ScreenHeight": "0xe85118c",
+      "CursorLock": "0xe804238",
+      "CursorVisible": "0xe8041c4",
+      "EnableMouseProcessing": "0x0",
+      "LegacyMousePresentSlot": "0x156a6af8",
+      "KeySlot": "0x156a6a20",
+      "KeyDownSlot": "0x156a6a40",
+      "KeyUpSlot": "0x156a6a30",
+      "AnyKeySlot": "0x156a6ab0",
+      "AnyKeyDownSlot": "0x156a6ab8",
+      "MousePositionSlot": "0x156a6ba0",
+      "MouseScrollSlot": "0x156a6ba8",
+      "MouseButtonSlot": "0x156a6a78",
+      "MouseButtonDownSlot": "0x156a6a80",
+      "MouseButtonUpSlot": "0x156a6a88",
+      "AxisSlot": "0x156a6a50",
+      "AxisRawSlot": "0x156a6a58",
+      "FrameCount": "0xe8206ec",
+      "UIScrollReturn": "0x0",
+      "ScrollWrapperReturn": "0x0",
+      "ResolveICall": "0xf4aed5c",
+      "CameraManagerType": "0x14e50c50",
+      "CameraStaticOffset": "0x30",
+      "CameraInput": "0x207d724"
+    },
+    "fields": {
+      "StaticFields": "0xb8",
+      "StaticInputManager": "0x8",
+      "StaticKeyboard": "0x0",
+      "StaticMouse": "0x0",
+      "DeviceID": "0xe0",
+      "StateBlock": "0x10",
+      "MousePosition": "0x188",
+      "MouseDelta": "0x190",
+      "MouseScroll": "0x1b8"
+    },
+    "legacy_input": true,
+    "scroll_units_per_step": 1,
+    "legacy_buttons": true,
+    "legacy_axes": {
+      "x": "MouseAxis1",
+      "y": "MouseAxis2",
+      "scroll": "MouseAxis3"
+    },
+    "native_menu_buttons": true
+  },
+  "validation": {
+    "keyboard_mouse": "Static verification complete for 1.7.2. Runtime launch, input mode, device initialization, capture, keyboard/mouse, camera and menu behavior are unvalidated on this build.",
+    "trackpad": "Shared event routing includes the reviewed momentum handling, but physical wheel and trackpad behavior is unvalidated on 1.7.2.",
+    "evidence": "docs/games/endfield.md"
+  }
+}

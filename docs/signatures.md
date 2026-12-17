@@ -4,7 +4,8 @@
 unknown version it tries the selected game’s signature contract before building. An explicitly
 versioned profile never silently changes its target version. `resolve --app APP`
 performs detection without changing the app. `--profile zzz-test` and `--profile hsr-test` select the
-experimental platform/settings variants.
+experimental platform/settings variants. Endfield’s reviewed profile is test-only,
+so use `--profile endfield` with `apply` or `resolve`.
 
 ## Checks
 
@@ -89,8 +90,42 @@ which branch implements a platform check. Ambiguous native tables stop lookup
 before subsequent implementation checks run.
 Failures are collected within each stage, including independent field
 extractions and patch sites. A missing rule for a template address or field
-also stops resolution. The optional `ReadVector2` diagnostic is disabled on
-generated Input System profiles.
+also stops resolution. Managed rules that map to no bridge address can remain
+as registration evidence: ZZZ's `MouseInputEnhancement` getters anchor the
+`Logic.dll` table that `EnableMouseProcessing` is read from.
+
+## Endfield contract
+
+`signatures/com.gryphline.endfield.ios.json` uses standard IL2CPP v29 metadata.
+The reader requires magic `0xfab11baf`, version 29 and the examined table
+strides (type 92, method 32, image 40). Type ranges must be contiguous and cover
+every method. Image type ranges must be contiguous and cover every type; method
+rows are associated with an image through its owned type ranges because the
+image method-start fields are not reliable in this format. Declaring types and
+per-image method tokens are validated before name lookup. Code-generation module
+tables use the verified bias `-1`, and each candidate table must satisfy all
+managed identities and registration anchors in that module.
+
+Managed Input System getters use masked field-load verification and `verify`
+prologues. Legacy wrappers use the cached-callback ABI decoder: it simulates the
+cache-hit and resolver paths, requiring a unique writable slot, a guard on the
+loaded slot, one resolver call with a mapped literal argument, a store of the
+resolved pointer back to that slot, preserved argument registers, restored stack
+and callee-saved registers, and a common tail branch through the slot or resolved
+pointer. Wrapper extraction returns the cache slot and cross-checks the resolved
+callback helper. Native `ResolveICall`, `NewString` implementation and callback
+resolver patterns mask relocation and branch operands; the `NewString` thunk is
+the unique single-instruction branch to the verified implementation.
+
+`typed-static` extraction follows the class-reference slot, the class static
+storage load and the member load while tracking register provenance. Unknown or
+clobbering instructions clear provenance. Equality rules require InputSystem,
+Keyboard, Mouse and CameraManager to agree on the shared static-storage offset.
+Field getters recover object offsets; the three framework patches are located
+inside their managed functions with masked relocation, field-offset and branch
+operands and record the actual expected bytes. The keyboard-support patch
+pattern includes the preceding call/branch sequence so the earlier return site
+is selected unambiguously.
 
 ## Limits
 
@@ -104,9 +139,10 @@ unexpected Mouse format or size. Static resolution does not prove gameplay or
 menu behavior. A generated profile records `runtime_validated: false`.
 
 New metadata encodings, changed native selector code or a different backend require
-research and a contract update. Endfield still uses reviewed exact-build
-profiles. Automatic detection is not a promise that arbitrary updates or games
-will work.
+research and a contract update. Endfield requires the examined IL2CPP v29 layout,
+module tables, wrapper compiler shape and typed-static access patterns; its
+generated profiles remain experimental and require physical validation. Automatic
+detection is not a promise that arbitrary updates or games will work.
 
 ## Validation
 
@@ -129,22 +165,28 @@ and checks changed field offsets, a relocated patch site, and rejection of
 changed selector instructions. Set `ZZZ_34_ORIGINAL_FRAMEWORK` to a verified
 original framework if the fixture app already has the installer-managed patch.
 
+For Endfield, set `ENDFIELD_ORIGINAL_FRAMEWORK` and `ENDFIELD_METADATA` to check
+the full 1.7.2 reconstruction, changed field offsets, a moved cached slot and
+rejection of a changed patch site. Set `ENDFIELD_163_FRAMEWORK` to check native
+rules, cached wrappers, managed entry anchors and patch masks against the
+archived 1.6.3 framework. The local fixture is never required or committed.
+
 ## HSR contract
 
-`signatures/com.HoYoverse.hkrpgoversea.json` covers both HSR 4.6.0 and 4.7.0 variants.
+`signatures/com.HoYoverse.hkrpgoversea.json` (`"metadata": "hsr"`) covers HSR 4.7.0
+and later candidates. Archived 4.6.0 keeps its exact profile and is not resolved.
 Use `resolve --profile hsr --app APP` or `resolve --profile hsr-test --app APP`
 for read-only detection. The unversioned `hsr` and `hsr-test` aliases also attempt
 resolution when applying to an unknown version; explicit versioned IDs stay strict.
 
-For 4.7.0 and later candidates, the resolver locates the HSR metadata accessors
+The resolver locates the HSR metadata accessors
 from instructions inside each function, follows their table references and decodes class
 and method names from the MHY records. It follows the native method index to
 executable function entries, rejecting missing or ambiguous matches. The cursor
-and menu rules check the actual destination of the original call. The verified
-4.6.0 framework hash selects the earlier native-only rules.
+and menu rules check the actual destination of the original call.
 
 Callback slots are decoded from verified ADRP/ADD/LDR register chains and must
-land in writable data. On the managed path, the resolver finds the input wrappers
+land in writable data. The resolver finds the input wrappers
 by name regardless of their order in executable code. A one-argument wrapper
 must preserve x0. For each overloaded key getter, exactly one public wrapper
 must share the slot of its independently named integer getter. Each profile
@@ -159,8 +201,8 @@ future gameplay compatibility. A change to the metadata encoding, table accessor
 managed names or input ABI can require updating the contract. No game installation
 or launch is needed for resolution.
 
-Set `HSR_ORIGINAL_FRAMEWORK` to the 4.6.0 framework and `HSR_47_APP` to the
-unpatched 4.7.0 app to run the optional local fixture checks. They compare
-every bridge address, byte patch and framework hash for both variants.
+Set `HSR_47_APP` to the unpatched 4.7.0 app to run the optional local fixture
+checks. They compare every bridge address, byte patch and framework hash for
+both variants.
 For an installed patch, set `HSR_47_ORIGINAL_FRAMEWORK` to its saved original
 framework while `HSR_47_APP` supplies the matching metadata.

@@ -1,156 +1,227 @@
-# Arknights: Endfield 1.6.3
+# Arknights: Endfield 1.7.2
 
-Experimental profile `com.gryphline.endfield.ios-1.6.3` (alias `endfield`), bundle
-`com.gryphline.endfield.ios`, executable `Endfield`. Explicit selection is required.
+Experimental test profile `com.gryphline.endfield.ios-1.7.2` (alias `endfield`),
+bundle `com.gryphline.endfield.ios`, executable `Endfield`. Because the reviewed
+profile is test-only, select it explicitly with `--profile endfield`. That alias
+also attempts automatic resolution for an unknown Endfield build using
+`signatures/com.gryphline.endfield.ios.json`; exact versioned profile IDs stay
+strict. Generated automatic profiles are stored under `.local/profiles/`. The
+1.7.2 profile supersedes `com.gryphline.endfield.ios-1.6.3`, which now lives in
+`profiles/archive/`.
 
 Framework SHA-256:
-`767616ee9093e7ce8a588f30ed4beef3929d4adb0fcfb8ca100e7b8a77d4cb13`.
-The framework is a decrypted thin arm64 image. IL2CPP metadata reports version
-29; examined type rows are 92 bytes and method rows 32 bytes. Image records map
-method tokens to code-generation module method tables. Chained-fixup pointers
-in the examined tables carry high encoding bits; the recovered target occupies
-the low 36 bits and was checked against disassembly.
+`eb5c92fa5f638e63d37295d08a0583f32d6c29d50172574de786160edcea806c`.
+The framework is a decrypted thin arm64 image. In this build the examined
+`__TEXT` patch addresses equal their file offsets; `__text` starts at `0x4000`.
+IL2CPP metadata reports version 29; examined type rows are 92 bytes, method rows
+32 bytes and image records 40 bytes. Method tokens resolve through per-assembly
+code-generation module tables. Chained-fixup pointers in those tables carry high
+encoding bits; recovered targets use the low 36 bits and were checked against
+disassembly.
 
-Unity InputLegacyModule exposes ordinary internal-call wrappers. Each caches
-its callback in writable memory under VM page `0x176e9000`, resolves a full
-internal-call name through `0x1111bdac`, then tail-calls the cached callback.
-Position and scroll injected getters pass caller-owned float arrays. Key and
-button getters accept integer codes; axes accept managed UTF-16 strings.
-All callback addresses in the profile were recovered from these wrappers.
+## Framework edits
 
-The legacy bridge waits for at least one populated callback, then resolves
-unused callbacks through the non-throwing registry lookup at `0x1113bdf8`.
-The wrapper's `0x1111bdac` entry throws on lookup failure and caused an early
-startup crash when called before Unity registered its callbacks. It is not used
-by the bridge. Missing registry entries keep initialization pending without
-installing partial hooks. Other profiles default to the existing
-initialization path. UI-specific scroll return addresses are disabled because
-no corresponding Endfield caller normalization has been verified. Wheel scale
-is provisionally one Unity unit per step.
+The profile includes three scoped framework edits. Platform enums, graphics
+settings and renderer behavior retain their original values.
 
-The legacy bridge-only and provider-selection tests received physical keyboard
-events and returned positive key results, but no gameplay input worked. A live
-memory check found a non-null Input System Keyboard, a null Mouse, and input
-mode `1` (touch). `InputManager.GetKey` uses Input System controls when that
-Keyboard exists, bypassing the legacy getter for mapped keys.
+| Name | File offset | Expected | Replacement |
+| --- | --- | --- | --- |
+| `initial-keyboard-input` | `0x189c490` | `68fe09d008a13191` | `00008052c0035fd6` |
+| `provider-keyboard-support` | `0x189c514` | `000080d2fd7bc1a815000014` | `20008052fd7bc1a8c0035fd6` |
+| `inlined-initial-keyboard-input` | `0x189d9e0` | `33008052` | `13008052` |
 
-The current profile uses the Input System event backend with the legacy
-supplement enabled. Endfield keeps statics
-in separate IL2CPP classes, unlike ZZZ's shared static-storage region:
-
-| Identity | Class-reference VM address | Static member |
-| --- | --- | --- |
-| InputSystem | `0x16e46670` | manager at `+0x8` |
-| Keyboard | `0x16e477a0` | current at `+0x0` |
-| Mouse | `0x16e4a608` | current at `+0x0` |
-
-The class static-storage pointer is at `+0xb8`. Unresolved references contain
-odd metadata tokens and must not be dereferenced; an early test crashed before
-this guard was added. The bridge waits for resolved storage and an initialized
-manager/Keyboard. These references were checked against getters and live memory.
-
-The native ABI was checked against the following methods:
-
-- `il2cpp_string_new_len` at `0x110f8c8c`: managed UTF-8 strings with length.
-- `InputSystem.AddDevice` at `0x1039e4a0`: layout/name/variants strings.
-- `Mouse.MakeCurrent` at `0x103b1800`: mouse instance.
-- Native input time and event queue at `0x1072a904` and `0x1072a9a0`.
-- Device ID at `+0xe0`, state block at `+0x10`, position at `+0x188`,
-  delta at `+0x190`, and scroll at `+0x1b8`.
-
-The live Mouse reports `MOUS` and **49 bytes**. The initial 30-byte assumption
-was rejected by the layout check; the profile now uses the measured size.
-`ReadVector2` diagnostics remain disabled until their generic-method ABI is
-verified. No successful gameplay claim follows from device creation alone.
-
-The profile also includes narrowly scoped framework edits:
-
-- `LocalDeviceInfoProvider.get_initialInputType` (`0x2c5b010`) returns keyboard
-  enum `0`. This is independently established by `DeviceInfo.get_usingKeyboard`
-  (`0x2c5bf08`), which compares its inputType field to zero. Touch is `1` and
-  controller is `2`.
-- The keyboard-only path of `SupportsInputType` (`0x2c5b094`) returns true
-  rather than tail-calling `DeviceInfo.get_isPCorConsole`. Its stack restoration,
+- `LocalDeviceInfoProvider.get_initialInputType` at `0x189c490` returns keyboard
+  enum `0`. `DeviceInfo.get_usingKeyboard` independently compares its inputType
+  field to zero; touch is `1` and controller is `2`.
+- The keyboard-only path of `SupportsInputType` at `0x189c514` returns true
+  instead of tail-calling `DeviceInfo.get_isPCorConsole`. Its stack restoration,
   touch/controller handling and invalid-type rejection remain intact.
 - `DeviceInfo.Init` inlines the initial-input getter in its local-provider branch
-  at `0x2c5c560`. Patching the getter alone missed this assignment. This site
-  now loads keyboard enum `0` into `w19`; live memory confirms input mode `0`
-  after initialization.
+  at `0x189d9e0`, so patching the getter alone leaves touch enum `1`. The patch
+  loads keyboard enum `0` into `w19`.
 
-Platform enums, graphics settings and renderer behavior retain original values.
-The game also includes Rewired and Unity Input System assemblies;
-legacy callback availability alone does not prove gameplay uses those callbacks.
-Gameplay backend selection, PC layout, capture, sensitivity and scrolling all
-require runtime evidence. Global DeviceInfo platform predicates must not be
-changed merely to force keyboard UI: their graphics/network callers remain
-unreviewed.
+## Input System class references and fields
 
-The Input System bridge initializes a valid 49-byte Mouse and Keyboard and
-installs its local event monitor. Physical WASD movement works and capture
-engages, but camera motion failed in the Input System-only test.
-`InputManager.GetMousePos` falls back to legacy mouse position in keyboard mode;
-its scroll getter also falls back to the legacy API. The combined test still
-failed camera look and introduced duplicate menu clicks. Legacy button injection
-is now disabled (`legacy_buttons: false`), preserving native UI clicks while
-keeping other legacy readers available. Axis-label/caller diagnostics are
-bounded to eight distinct configuration labels, with no key contents logged.
-Mouse look, scrolling and the click correction require validation. Earlier
-legacy-only builds failed physical tests despite
-positive callback counts. The synthetic suite
-includes flat/per-class storage, null storage, unresolved metadata references
-and profile validation; builds treat warnings as errors.
+Endfield keeps statics in separate IL2CPP classes, unlike ZZZ's shared
+static-storage region. The class static-storage pointer is at `+0xb8`.
+Unresolved references carry odd metadata tokens and must not be dereferenced.
 
-Axis diagnostics identified `MouseAxis1`, `MouseAxis2` and `MouseAxis3`, all
-requested from `0xf890148` in Rewired's three-axis polling loop. The installed
-`globalgamemanagers` InputManager records independently map these names to
-mouse X (axis 0, descriptions `Mouse +X` / `Mouse -X`), mouse Y (axis 1), and
-wheel (axis 2). The profile's `legacy_axes` maps these verified labels to the
-shared bridge's X, Y and scroll state. The original canonical names remain
-supported for other readers. Earlier combined builds returned the original
-zero axis values because only the canonical names matched.
+| Identity | Class-reference VM address | Verified member |
+| --- | --- | --- |
+| InputSystem | `0x14e551f0` | manager at `+0x8` (`AddDevice` `0xe55444c`, `get_metrics` `0xe557650`) |
+| Keyboard | `0x14e56378` | current at `+0x0` (`Keyboard.get_current` `0xe565690`) |
+| Mouse | `0x14e592a0` | current at `+0x0` (`Mouse.get_current` `0xe5676fc`, `MakeCurrent` `0xe5677ac`) |
+| CameraManager | `0x14e50c50` | member at `+0x30` (`CameraUtils.get_cameraManager` `0x20916c0`) |
 
-Build and install with `python3 patch.py apply --profile endfield --app APP`.
-Restoration uses the normal independent installer and preserves other registered
-bridges. Disable PlayCover keymapping for physical native-input validation.
+Recovered object fields:
 
-The axis aliases matched live Rewired reads, but physical camera look still
-failed. A dropdown also opened and closed on a single button cycle, even with
-legacy button injection disabled. Endfield now routes uncaptured button
-sequences exclusively through the host UI. Capture requests mouse-moved events
-on the game window and routes windowless motion only to the active game window.
-The `nonzeroAxes` counter distinguishes motion samples from idle axis reads.
-Physical camera motion and dropdown behavior need validation on this build.
+| Field | Offset |
+| --- | --- |
+| `DeviceID` | InputDevice `+0xe0` |
+| `StateBlock` | InputControl `+0x10` |
+| `MousePosition` | Mouse `+0x188` |
+| `MouseDelta` | Mouse `+0x190` |
+| `MouseScroll` | Mouse `+0x1b8` |
 
-Physical testing confirmed the revised menu click routing. Rewired consumed
-nonzero axes during capture, yet the camera did not turn. Its mouse poll reads
-Unity's position at return address `0xf890194`. Rewired's
-`Mouse.get_screenPositionDelta` subtracts consecutive positions. The bridge now
-accumulates relative motion for that poll only, identified through Unity's
-wrapper return at `0x10728c68`. In-game camera response is pending.
+The camera adapter calls `CameraManager.OnInput` at `0x207d724`, whose verified
+Native ABI is `void(manager, float x, float y, MethodInfo*)`. The manager is
+obtained from `CameraManagerType` at `0x14e50c50`, static storage `+0xb8`, member
+`+0x30`. The callback dispatches to the active controller and retains its input
+suppression and module checks.
 
-The scoped position experiment also failed physical testing and was removed.
-A bounded live trace observed Rewired polling but no call to
-`CameraManager.OnInput`, `LevelCameraController.OnInput` or the Rewired
-position-delta getter during the physical movement test. The current adapter
-forwards captured motion directly to `CameraManager.OnInput` at `0x35187a8`,
-whose native ABI is `void(manager, float x, float y, MethodInfo*)`. It dispatches
-to the active controller, which retains camera input suppression and module
-checks. The manager is obtained from the resolved class at `0x16e42248`,
-static storage `+0xb8`, member `+0x30`, as verified in
-`CameraUtils.get_cameraManager`. Movement is normalized by screen width/height.
-Delivery requires capture and Unity's own lock state 1. Physical camera behavior
-and sensitivity remain pending.
+## Native input ABI
 
+Addresses were recovered from 1.7.2 metadata method tables and checked against
+native disassembly:
 
-Physical testing on 2026-11-03 confirmed camera look and reasonable speed with
-direct camera forwarding. WASD, pointer capture and menu clicks were also
-confirmed. The profile remains experimental. Physical scrolling, broader button
-coverage, focus transitions and extended gameplay still need validation.
+- `il2cpp_string_new_len` thunk at `0xf46b824` tail-branches to implementation
+  `0xf490768` (the same thunk-table position as 1.6.3's `0x110f8c8c` to
+  `0x1111d804`). It creates managed UTF-8 strings with a length argument.
+- `InputSystem.AddDevice` at `0xe55444c`: layout, name and variants strings.
+- `Mouse.MakeCurrent` at `0xe5677ac`: mouse instance.
+- Native input time and event queue at `0xe8e15f4` and `0xe8e1690`.
+- `Screen.width` and `Screen.height` wrappers at `0xe851158` and `0xe85118c`.
+- Cursor lock and visibility wrappers at `0xe804238` and `0xe8041c4`.
+- Legacy frame counter at `0xe8206ec`.
+- Non-throwing internal-call registry lookup at `0xf4aed5c` (called by the
+  throwing lookup at `0xf48ed0c`). The bridge uses the non-throwing lookup for
+  unused legacy callbacks; missing entries leave initialization pending without
+  installing partial hooks.
+- `EnableMouseProcessing` remains disabled (`0x0`) until its device timing is
+  verified on this build.
 
-Trackpad scrolling responds physically. Momentum after finger release was
-reported during validation. The shared event handler now consumes every AppKit
-momentum phase before conversion or native forwarding. Direct gestures still
-produce discrete wheel steps, with fractional remainders cleared on gesture end
-or cancellation. Synthetic tests cover momentum begin/change/end, gesture
-termination, and the following direct gesture. Physical stop timing needs
-confirmation on the updated build.
+## Mouse payload layout
+
+The 1.7.2 `MouseState` metadata fields are `position`, `delta`, `scroll`,
+`buttons`, `displayIndex` and `clickCount`. Disassembly of
+`MouseState.WithButton` updates `buttons` at `+0x18` and copies the 32-byte
+base prefix from `+0x0`. The `FastMouse` control-layout descriptors in its
+`Initialize_ctrlMouse*` methods place:
+
+- position at `+0`/`+4`, delta at `+8`/`+12`, scroll at `+16`/`+20`;
+- buttons bitfield at `+24` (bits 0-4), displayIndex at `+26`, clickCount at
+  `+28`;
+- pressure at `+32`, radius X/Y at `+40`/`+44`, and pointerId at `+48`.
+
+That requires 49 bytes of state storage, matching the prior live 1.6.3
+measurement. The 1.7.2 profile therefore sets `mouse_state_bytes: 49`. The
+bridge still rejects a different live `MOUS` format or size at runtime, and a
+live 1.7.2 check remains pending.
+
+## Legacy callback wrappers
+
+Unity InputLegacyModule exposes ordinary internal-call wrappers. Each caches its
+callback in writable memory under VM page `0x156a6000`, resolves the full
+internal-call name through `0xf48ed0c`, then tail-branches to the cached callback.
+Position and scroll injected getters pass caller-owned float arrays. Key and
+button getters accept integer codes; axes accept managed UTF-16 strings. Every
+slot below was recovered by decoding the `adrp`/`ldr` slot access in its wrapper
+and checked against the profile.
+
+| Callback | Wrapper address | Cached slot |
+| --- | --- | --- |
+| LegacyMousePresent | `0xe8dfcac` | `0x156a6af8` |
+| Key | `0xe8df07c` | `0x156a6a20` |
+| KeyDown | `0xe8df17c` | `0x156a6a40` |
+| KeyUp | `0xe8df0fc` | `0x156a6a30` |
+| AnyKey | `0xe8df87c` | `0x156a6ab0` |
+| AnyKeyDown | `0xe8df8b0` | `0x156a6ab8` |
+| MousePosition | `0xe8df970` | `0x156a6ba0` |
+| MouseScroll | `0xe8dfa00` | `0x156a6ba8` |
+| MouseButton | `0xe8df33c` | `0x156a6a78` |
+| MouseButtonDown | `0xe8df37c` | `0x156a6a80` |
+| MouseButtonUp | `0xe8df3bc` | `0x156a6a88` |
+| Axis | `0xe8df1fc` | `0x156a6a50` |
+| AxisRaw | `0xe8df23c` | `0x156a6a58` |
+
+The Input System event backend remains paired with the legacy supplement
+(`legacy_input: true`). Legacy button injection is enabled
+(`legacy_buttons: true`) for callers of Unity's `GetMouseButton` family.
+`native_menu_buttons: true` preserves native UI click routing: uncaptured button
+events are returned to the host before the bridge updates or injects mouse
+state, while captured clicks are swallowed and injected into both the Input
+System Mouse payload and the legacy callback state.
+
+The captured click path also depends on legacy key getters. On this build,
+`Beyond.UI.BattleControllerInputController.CheckNormalAttackBtn` at
+`0xe47c9b8` checks `KeyCode.Mouse0` (`0x143`): it first looks up the code in the
+Input System keyboard map, then falls back to `UnityEngine.Input.GetKey` at
+`0xe8df5e4` (and `GetKeyUp` at `0xe8df664` on release). The same fallback shape
+appears in `Beyond.Input.InputManager.GetKey`, `GetKeyDown` and `GetKeyUp`
+(`0xbd6bd9c`, `0xbd6c230`, `0xbd6c3d8`) and
+`InputBindingInfo._IsSourceKeyHeld` (`0xbd61a08`): when the keyboard map has no
+entry, including mouse button KeyCodes, they call legacy
+`Input.GetKey`/`GetKeyDown`/`GetKeyUp`. Those KeyCode overloads share the cached
+callbacks (`0x156a6a20`, `0x156a6a40`, `0x156a6a30`) with `GetKeyInt` and
+friends, so the bridge maps `KeyCode.Mouse0` through `KeyCode.Mouse4`
+(`323..327`) to the injected held/down/up mouse-button state when
+`legacy_buttons` is enabled. `Input.anyKey`/`anyKeyDown` likewise include the
+injected mouse buttons to match Unity semantics. This key-code mapping was added after captured clicks reached the bridge but did
+not trigger gameplay actions; physical gameplay-click confirmation on 1.7.2
+remains pending.
+
+UI-specific scroll return addresses (`UIScrollReturn`, `ScrollWrapperReturn`)
+remain disabled because no Endfield caller normalization has been verified on
+this build. Wheel scale is provisionally one Unity unit per step.
+
+The installed 1.7.2 `globalgamemanagers` InputManager asset independently maps
+`MouseAxis1`, `MouseAxis2` and `MouseAxis3` to mouse X, mouse Y and wheel, and
+all three labels and their descriptions are present in the asset. The profile
+maps those verified names to the bridge's X, Y and scroll roles.
+
+## Automatic detection
+
+The signature contract covers the standard IL2CPP v29 metadata layout found in
+1.7.2 (92-byte type rows, 32-byte method rows, 40-byte image rows). It validates
+header and table bounds, contiguous type and image ranges, method declaring
+types, per-image method token RIDs and the image code-generation module bias of
+`-1` before resolving managed names. Module registrations must agree with the
+managed method table and all native anchors; ambiguous tables stop resolution.
+
+Native and managed checks combine independent evidence:
+
+- native masked prologues locate `ResolveICall`, `il2cpp_string_new_len` and the
+  cached-callback resolver helper, and a unique single-instruction branch thunk
+  locates the `NewString` entry;
+- legacy wrappers must match the cached-callback ABI: writable cached slot, guard
+  branch, literal-string resolver call to the verified helper, cache store,
+  preserved argument registers, restored stack/callee-saved registers and tail
+  branch through the cached or resolved pointer;
+- Input System field getters are checked by masked load instructions, while
+  type-reference slots, static-storage offsets and member offsets come from
+  verified class-slot -> static-fields -> member register chains and must agree
+  across InputSystem, Keyboard, Mouse and CameraManager;
+- the three framework edits are located inside their verified managed functions
+  using masked relocation, offset and branch operands. The first keyboard-support
+  return site is distinguished by its preceding branch sequence and verified
+  call target.
+
+The same masked native, wrapper and patch rules were checked against the
+archived 1.6.3 framework, while the 1.7.2 full reconstruction compares every
+bridge address, field, byte edit and hash. Changed field offsets and moved cached
+slots are recovered by the resolver in tests. A different metadata version,
+layout, module table, wrapper instruction shape or patch sequence requires a
+contract update; missing or ambiguous evidence fails closed. The generated
+profile records `runtime_validated: false` and keeps physical validation pending.
+
+## Required runtime validation
+
+Static verification is complete for 1.7.2. No runtime or gameplay result from
+1.6.3 is inherited by this profile. Still required on this exact build:
+
+- launch with the three framework edits and confirm DeviceInfo input mode `0`;
+- verify Input System Keyboard and Mouse device creation, resolved class statics
+  and live `MOUS` format with a 49-byte state block;
+- verify WASD movement, pointer capture/release, focus transitions, mouse look
+  through `CameraManager.OnInput`, menu clicks, captured combat clicks and
+  Rewired axis/button reads;
+- verify physical wheel and trackpad scrolling, including momentum handling and
+  the provisional wheel scale;
+- verify broader mouse buttons, modifiers, extended gameplay and restoration.
+
+## Archival note
+
+The reviewed 1.6.3 profile (`767616ee9093e7ce8a588f30ed4beef3929d4adb0fcfb8ca100e7b8a77d4cb13`)
+is retained in `profiles/archive/` with its earlier patch offsets and addresses.
+Its physical validation notes, including the 2026-11-03 camera forwarding result,
+apply only to that archived build and are not evidence for 1.7.2.

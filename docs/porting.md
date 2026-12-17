@@ -32,9 +32,7 @@ exact game build's** patch; it does not port a patch to a game update.
 
 Output is isolated in `build/<profile-id>/`. New installation backups and state
 live in `.local/<profile-id>/`; each profile supports one app installation at a
-time. The pre-profile `.local/state.json` and `.local/original/` remain usable for
-the matching original framework hash. The installer keeps those backup locations.
-Full framework binaries are converted to compressed reverse
+time. Full framework binaries are converted to compressed reverse
 diffs during apply/update; executable and signature backups remain full copies.
 Diffs retain original blocks changed in either the current or planned framework
 before app writes, so interrupted operations can reconstruct the original from
@@ -107,7 +105,6 @@ binary-identity guard. Do not copy the dylib manually to an unverified build.
 | `QueueInputEvent` | `void(void *)`; pointer to the packed StateEvent. |
 | `ScreenWidth`, `ScreenHeight` | `int(void)`; Unity pixel dimensions. |
 | `CursorLock`, `CursorVisible` | `int(void)` / `BOOL(void)`; capture state. |
-| `ReadVector2` | Two-float struct return `(uintptr_t control, void *methodInfo)`; health check only. |
 | `EnableMouseProcessing` | `void(BOOL)`; ZZZ-specific initialization after Mouse creation. Use `"0x0"` only when verified unnecessary for a port. |
 
 Optional addresses default to `0x0` (disabled). `LegacyMousePresentSlot` is the
@@ -115,14 +112,9 @@ preferred VM address of the **writable native callback pointer** behind legacy
 `Input.mousePresent`; it must be pointer-aligned. The bridge replaces that pointer
 once after device validation, returns true while ready, and calls the saved
 original callback otherwise. It does not patch the method's executable bytes.
-`LegacyMousePresent` is the `BOOL(void)` getter used for diagnostic verification.
-Recover and verify both on each port; the examined iOS player returned false
-while the bridge Mouse existed, causing the UI to skip mouse processing.
-
-The optional `GetMouseProcessing` (`uintptr_t(void)`), `MouseProcessingEnabled`
-(`BOOL(uintptr_t)`), and `ReadProcessedScroll` (two-float struct return
-`(uintptr_t)`) inspect the game's mouse processor for bounded diagnostics only.
-These names are accepted by `profiles.py`; unsupported profiles need not include them.
+Recover the slot through the `BOOL(void)` getter that loads it on each port;
+the examined iOS player returned false while the bridge Mouse existed, causing
+the UI to skip mouse processing.
 
 These are the casts used by the existing code. Verify native calling conventions,
 hidden MethodInfo parameters, static versus instance methods, and arm64 struct
@@ -138,8 +130,7 @@ then index their respective static-storage objects. Zero offsets for the current
 Keyboard/Mouse are valid in this layout. Verify class pointers and storage
 against both getters and live memory; never use unresolved metadata tokens as
 class pointers. The bridge waits for the manager and current Keyboard before
-creating devices. `ReadVector2` is an optional scroll diagnostic, defaulting to
-zero when no matching generic-method ABI has been verified.
+creating devices.
 
 An Input System profile can set `bridge.legacy_input: true` to also install the
 legacy callback backend. This requires the complete legacy callback addresses,
@@ -148,8 +139,15 @@ event snapshot before transient motion/scroll values are cleared. Legacy hooks
 initialize once after the registry is ready; waiting for them must not create
 duplicate Input System devices. Use this only when verified game readers need
 both APIs, and test for duplicate menu clicks, key actions and scrolling.
-Set `legacy_buttons: false` when the native touch/UI path already handles menu
-clicks; legacy button getters then preserve only the original callback result.
+Set `legacy_buttons: false` only when no gameplay reader depends on injected
+legacy button callbacks; legacy button getters then preserve only the original
+callback result. With `native_menu_buttons: true`, uncaptured menu clicks stay on
+the native UI route, so legacy button injection can remain enabled for captured
+gameplay readers without duplicating menu clicks. When legacy buttons are
+enabled, the key getters also map Unity `KeyCode.Mouse0`..`Mouse4` (`323..327`)
+to injected button held/down/up state and `anyKey`/`anyKeyDown` include mouse
+buttons; this supports games that fall back from Input System keyboard lookups
+to legacy `Input.GetKey(KeyCode.Mouse0)` for mouse-bound actions.
 `legacy_axes` can map `x`, `y` and `scroll` to game-specific axis names. Verify
 the role against the game's InputManager asset or equivalent configuration;
 similar-looking labels alone are insufficient. Canonical Unity names continue

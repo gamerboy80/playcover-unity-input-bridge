@@ -9,8 +9,10 @@ import tempfile
 import unittest
 
 from profiles import ROOT, load_profile
-from signatures import (HsrMethods, Image, Metadata, callback_slot, decode, resolve_functions,
-                        resolve_profile, rule_bytes, scan, static_load_offsets, unique, verify_function)
+from signatures import (EndfieldMetadata, HsrMethods, Image, Metadata, cached_callback_slot,
+                        callback_slot, decode, resolve_functions, resolve_profile, rule_bytes, scan,
+                        static_load_offsets, typed_static_chains, typed_static_value, unique,
+                        verify_function)
 
 
 def uleb(value):
@@ -78,12 +80,77 @@ def fixture_metadata(shuffled=False, reordered_strings=False):
     return data
 
 
+
+def fixture_endfield_metadata():
+    """Minimal standard IL2CPP v29 metadata with two code-generation modules."""
+    data = bytearray(8192)
+    pool = bytearray()
+
+    def string(value):
+        index = len(pool)
+        pool.extend(value.encode() + b'\0')
+        return index
+
+    empty = string('')
+    namespace = string('NS')
+    thing = string('Thing')
+    other = string('Other')
+    foo = string('Foo')
+    bar = string('Bar')
+    module = string('Test.dll')
+    second_module = string('Other.dll')
+    module_type = string('<Module>')
+    strings_offset = 0x200
+    data[strings_offset:strings_offset + len(pool)] = pool
+    methods_offset, method_count = 0x400, 3
+    types_offset, type_count = 0x800, 3
+    images_offset, image_count = 0xA00, 2
+    struct.pack_into('<Ii', data, 0, 0xfab11baf, 29)
+    struct.pack_into('<II', data, 8, 0x110, 4)
+    struct.pack_into('<II', data, 24, strings_offset, len(pool))
+    struct.pack_into('<II', data, 48, methods_offset, method_count * 32)
+    struct.pack_into('<II', data, 160, types_offset, type_count * 92)
+    struct.pack_into('<II', data, 168, images_offset, image_count * 40)
+
+    def type_row(index, name, space, start, count):
+        base = types_offset + index * 92
+        struct.pack_into('<II', data, base, name, space)
+        struct.pack_into('<I', data, base + 36, start)
+        struct.pack_into('<H', data, base + 68, count)
+
+    type_row(0, module_type, empty, 0xffffffff, 0)
+    type_row(1, thing, namespace, 0, 2)
+    type_row(2, other, namespace, 2, 1)
+
+    def method_row(row, name, declaring, token, parameters):
+        base = methods_offset + row * 32
+        struct.pack_into('<II', data, base, name, declaring)
+        struct.pack_into('<H', data, base + 18, 9)  # Not the parameter-count column.
+        struct.pack_into('<I', data, base + 20, token)
+        struct.pack_into('<H', data, base + 30, parameters)
+
+    method_row(0, foo, 1, 0x06000001, 2)
+    method_row(1, bar, 1, 0x06000002, 0)
+    method_row(2, foo, 2, 0x06000001, 1)
+
+    def image_row(index, name, start, count):
+        base = images_offset + index * 40
+        struct.pack_into('<II', data, base, name, 0)
+        struct.pack_into('<II', data, base + 8, start, count)
+        struct.pack_into('<II', data, base + 16, 0xdeadbeef, 7)  # Unused method bounds.
+
+    image_row(0, module, 0, 2)
+    image_row(1, second_module, 2, 1)
+    return data
+
+
 class SignatureTests(unittest.TestCase):
     def rules(self):
         base = {'namespace': '', 'class': 'Class2', 'module': 'Test.dll', 'parameters': 0}
         return {
-            'Foo': dict(base, method='Foo', pattern='000040b9c0035fd6', mask='ff03c0ffffffffff'),
-            'Bar': dict(base, method='Bar', pattern='20008052c0035fd6'),
+            'Foo': dict(base, method='Foo',
+                        registration_anchor=dict(pattern='000040b9c0035fd6', mask='ff03c0ffffffffff')),
+            'Bar': dict(base, method='Bar', registration_anchor=dict(pattern='20008052c0035fd6')),
         }
 
     def test_metadata_and_signatures_resolve_relocated_methods_and_changed_fields(self):
@@ -101,7 +168,7 @@ class SignatureTests(unittest.TestCase):
     def test_wrong_code_missing_method_and_ambiguous_metadata_are_rejected(self):
         metadata = Metadata(fixture_metadata())
         rules = self.rules()
-        rules['Bar']['pattern'] = '40008052c0035fd6'
+        rules['Bar']['registration_anchor']['pattern'] = '40008052c0035fd6'
         with self.assertRaisesRegex(RuntimeError, 'native method table.*found 0'):
             resolve_functions(Image(fixture_image()), metadata, rules)
         rules = self.rules()
@@ -152,19 +219,19 @@ class SignatureTests(unittest.TestCase):
                              0xd65f03c0)
 
         selector(0x244)
-        selector(0x284, called=0x200)
+        selector(0x284, second=0x220)
         pattern = '000000940000001400000014c0035fd6'
         mask = '000000fc000000fc000000fcffffffff'
         rules = {
             'Helper': dict(from_function='Selector', pattern=pattern, mask=mask, call_at=8),
             'Selector': dict(pattern=pattern, mask=mask, function_start=True,
-                             same_target=[0, 4], distinct_targets=[4, 8],
+                             distinct_targets=[4, 8],
                              target_verify=[dict(at=8, pattern='40008052c0035fd6')]),
         }
         self.assertEqual(resolve_functions(Image(data), None, rules),
                          {'Selector': 0x10000240, 'Helper': 0x10000200})
 
-        for changes in (dict(called=0x200), dict(second=0x220), dict(second=0x280)):
+        for changes in (dict(second=0x220), dict(second=0x280)):
             with self.subTest(changes=changes):
                 selector(0x244, **changes)
                 with self.assertRaisesRegex(RuntimeError, 'Selector: expected one verified match, found 0'):
@@ -218,9 +285,7 @@ class SignatureTests(unittest.TestCase):
     def test_named_method_resolution_allows_changed_body_and_checks_after_lookup(self):
         metadata = Metadata(fixture_metadata())
         rules = self.rules()
-        rules['Foo']['registration_anchor'] = {
-            'pattern': rules['Foo'].pop('pattern'), 'mask': rules['Foo'].pop('mask')}
-        del rules['Bar']['pattern']
+        del rules['Bar']['registration_anchor']
         data = fixture_image()
         struct.pack_into('<II', data, 0x240, 0x52800040, 0xd65f03c0)
         functions = resolve_functions(Image(data), metadata, rules)
@@ -385,6 +450,253 @@ class SignatureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'register chain'):
             decode(Image(data), 0x10000220, 'adrp-add')
 
+    def test_endfield_metadata_reader_recovers_tokens_and_checks_layout(self):
+        data = fixture_endfield_metadata()
+        metadata = EndfieldMetadata(data)
+        self.assertEqual(metadata.module_bias, -1)
+        self.assertEqual((metadata.type_count, metadata.method_count, metadata.image_count), (3, 3, 2))
+        spec = {'module': 'Test.dll', 'namespace': 'NS', 'class': 'Thing', 'method': 'Foo'}
+        self.assertEqual(metadata.method(dict(spec, parameters=2)), 1)
+        self.assertEqual(metadata.method(dict(spec, method='Bar', parameters=0)), 2)
+        self.assertEqual(metadata.method({'module': 'Other.dll', 'namespace': 'NS',
+                                          'class': 'Other', 'method': 'Foo', 'parameters': 1}), 1)
+        with self.assertRaisesRegex(RuntimeError, 'NS.Thing.Foo: expected one verified match, found 0'):
+            metadata.method(dict(spec, parameters=9))  # Decoy value in another column.
+        with self.assertRaisesRegex(RuntimeError, 'found 0'):
+            metadata.method(dict(spec, module='Other.dll', parameters=2))
+        with self.assertRaisesRegex(RuntimeError, 'found 0'):
+            metadata.method(dict(spec, namespace='Wrong', parameters=2))
+
+        wrong_version = bytearray(data)
+        struct.pack_into('<i', wrong_version, 4, 30)
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported IL2CPP metadata header'):
+            EndfieldMetadata(wrong_version)
+
+        bad_token = bytearray(data)
+        struct.pack_into('<I', bad_token, 0x400 + 32 + 20, 0x06000003)
+        with self.assertRaisesRegex(RuntimeError, 'Invalid IL2CPP method token'):
+            EndfieldMetadata(bad_token)
+
+        bad_declaring = bytearray(data)
+        struct.pack_into('<I', bad_declaring, 0x400 + 4, 2)
+        with self.assertRaisesRegex(RuntimeError, 'declaring type is inconsistent'):
+            EndfieldMetadata(bad_declaring)
+
+        gap = bytearray(data)
+        struct.pack_into('<H', gap, 0x800 + 1 * 92 + 68, 1)
+        with self.assertRaisesRegex(RuntimeError, 'not contiguous'):
+            EndfieldMetadata(gap)
+
+        bad_sentinel = bytearray(data)
+        struct.pack_into('<H', bad_sentinel, 0x800 + 68, 1)
+        with self.assertRaisesRegex(RuntimeError, 'Invalid IL2CPP type method range'):
+            EndfieldMetadata(bad_sentinel)
+
+        bad_images = bytearray(data)
+        struct.pack_into('<I', bad_images, 0xA00 + 40 + 8, 1)
+        struct.pack_into('<I', bad_images, 0xA00 + 40 + 12, 1)
+        with self.assertRaisesRegex(RuntimeError, 'image type ranges'):
+            EndfieldMetadata(bad_images)
+
+    def test_cached_callback_wrapper_tracks_slots_and_rejects_broken_abi(self):
+        data = fixture_image()
+        image = Image(data)
+        resolver = 0x10000200
+        struct.pack_into('<I', data, 0x200, 0xd65f03c0)
+        wrapper = 0x10000240
+        # Preserve x19/x20; cache a one-argument callback in __DATA.
+        words = (
+            0xa9be4ff4,  # stp x20, x19, [sp, #-32]!
+            0xa9017bfd,  # stp x29, x30, [sp, #16]
+            0xaa0003f3,  # mov x19, x0
+            0x90080014,  # adrp x20, 0x20000000
+            0xf9401281,  # ldr x1, [x20, #0x20]
+            0xb50000c1,  # cbnz x1, merge
+            0x90000000,  # adrp x0, 0x10000000
+            0x91040000,  # add x0, x0, #0x100
+            0x94000000 | (((0x200 - (wrapper + 8 * 4)) // 4) & 0x3ffffff),  # bl resolver
+            0xaa0003e1,  # mov x1, x0
+            0xf9001280,  # str x0, [x20, #0x20]
+            0xaa1303e0,  # mov x0, x19
+            0xa9417bfd,  # ldp x29, x30, [sp, #16]
+            0xa8c24ff4,  # ldp x20, x19, [sp], #32
+            0xaa1303f3,  # mov x19, x19
+            0xd61f0020,  # br x1
+        )
+        struct.pack_into(f'<{len(words)}I', data, 0x240, *words)
+        self.assertEqual(cached_callback_slot(image, wrapper, 1, resolver), 0x20000020)
+        with self.assertRaisesRegex(RuntimeError, 'unexpected resolver'):
+            cached_callback_slot(image, wrapper, 1, 0x10000280)
+        with self.assertRaisesRegex(RuntimeError, 'argument register'):
+            broken = list(words)
+            broken[11] = 0xaa0103e0  # mov x0, x1
+            struct.pack_into(f'<{len(broken)}I', data, 0x240, *broken)
+            cached_callback_slot(image, wrapper, 1, resolver)
+        with self.assertRaisesRegex(RuntimeError, 'cache the resolver result'):
+            broken = list(words)
+            broken[10] = 0xf9001293  # str x19, [x20, #0x20]
+            struct.pack_into(f'<{len(broken)}I', data, 0x240, *broken)
+            cached_callback_slot(image, wrapper, 1, resolver)
+        with self.assertRaisesRegex(RuntimeError, 'guard'):
+            broken = list(words)
+            broken[5] = 0xb50000c2  # cbnz x2, merge
+            struct.pack_into(f'<{len(broken)}I', data, 0x240, *broken)
+            cached_callback_slot(image, wrapper, 1, resolver)
+        with self.assertRaisesRegex(RuntimeError, 'writes outside writable data'):
+            broken = list(words)
+            broken[10] = 0xf9000000 | (4095 << 10) | (20 << 5)  # str x0, [x20, #0x7ff8]
+            struct.pack_into(f'<{len(broken)}I', data, 0x240, *broken)
+            cached_callback_slot(image, wrapper, 1, resolver)
+        with self.assertRaisesRegex(RuntimeError, 'does not use the cached slot'):
+            broken = list(words)
+            broken[15] = 0xd61f0140  # br x10
+            struct.pack_into(f'<{len(broken)}I', data, 0x240, *broken)
+            cached_callback_slot(image, wrapper, 1, resolver)
+        with self.assertRaisesRegex(RuntimeError, 'cache the resolver result'):
+            broken = list(words)
+            broken[4] = 0xf9401281 | (1 << 10)  # Loaded slot differs from the cached store.
+            struct.pack_into(f'<{len(broken)}I', data, 0x240, *broken)
+            cached_callback_slot(image, wrapper, 1, resolver)
+        with self.assertRaisesRegex(RuntimeError, 'slot load was not unique'):
+            broken = list(words)
+            broken[13] = 0xf9401682  # ldr x2, [x20, #0x28] before restoring x20
+            broken[14] = 0xa8c24ff4  # ldp x20, x19, [sp], #32
+            struct.pack_into(f'<{len(broken)}I', data, 0x240, *broken)
+            cached_callback_slot(image, wrapper, 1, resolver)
+
+    def test_typed_static_chains_track_relocations_and_clear_clobbers(self):
+        data = fixture_image()
+        image = Image(data)
+        chain = (
+            0x90080008,  # adrp x8, 0x20000000
+            0xf9401108,  # ldr x8, [x8, #0x20]
+            0xf9405d09,  # ldr x9, [x8, #0xb8]
+            0xf940192a,  # ldr x10, [x9, #0x30]
+            0xd65f03c0,  # ret
+        )
+        struct.pack_into('<5I', data, 0x280, *chain)
+        self.assertEqual(typed_static_chains(image, 0x10000280),
+                         [(0x20000020, 0xb8, 0x30, 0x1000028c)])
+        self.assertEqual(typed_static_value(image, 0x10000280, 'slot'), 0x20000020)
+        self.assertEqual(typed_static_value(image, 0x10000280, 'static'), 0xb8)
+        self.assertEqual(typed_static_value(image, 0x10000280, 'member'), 0x30)
+        # A compiler may encode the member displacement differently.
+        moved = list(chain)
+        moved[3] = 0xf940192a + (2 << 10)  # ldr x10, [x9, #0x40]
+        struct.pack_into('<5I', data, 0x280, *moved)
+        self.assertEqual(typed_static_value(image, 0x10000280, 'member'), 0x40)
+        # Loads always overwrite their destination, so provenance must stop.
+        for word in (0x39400109, 0xb9400109):  # ldrb w9, [x8]; ldr w9, [x8]
+            with self.subTest(word=hex(word)):
+                broken = list(chain)
+                broken[2] = word
+                struct.pack_into('<5I', data, 0x280, *broken)
+                self.assertEqual(typed_static_chains(image, 0x10000280), [])
+                with self.assertRaisesRegex(RuntimeError, 'was not found'):
+                    typed_static_value(image, 0x10000280, 'slot')
+        struct.pack_into('<5I', data, 0x280, *chain)
+        # Two distinct class-reference slots make the slot ambiguous.
+        struct.pack_into('<5I', data, 0x290, 0x90080008, 0xf9401508, 0xf9405d09, 0xf940192a, 0xd65f03c0)
+        with self.assertRaisesRegex(RuntimeError, 'found 2'):
+            typed_static_value(image, 0x10000280, 'slot')
+        self.assertEqual(typed_static_value(image, 0x10000280, 'static'), 0xb8)
+
+    @unittest.skipUnless(os.environ.get('ENDFIELD_ORIGINAL_FRAMEWORK') and os.environ.get('ENDFIELD_METADATA'),
+                         'Optional local Endfield 1.7.2 fixture')
+    def test_endfield_contract_reconstructs_profile_and_tracks_changes(self):
+        binary = Path(os.environ['ENDFIELD_ORIGINAL_FRAMEWORK']).read_bytes()
+        metadata = Path(os.environ['ENDFIELD_METADATA']).read_bytes()
+        contract = json.loads((ROOT / 'signatures/com.gryphline.endfield.ios.json').read_text())
+        expected = load_profile('endfield')
+        result = resolve_profile(binary, metadata, expected, contract, expected['version'])
+        self.assertEqual(result['bridge'], expected['bridge'])
+        self.assertEqual(result['patches'], expected['patches'])
+        self.assertEqual(result['original_sha256'], expected['original_sha256'])
+        self.assertEqual(result['resolution']['functions']['NewString'], '0xf46b824')
+        self.assertEqual(result['resolution']['functions']['ResolveICall'], '0xf4aed5c')
+
+        changed = bytearray(binary)
+        image = Image(changed)
+        expected_bridge = copy.deepcopy(expected['bridge'])
+        for name, field, step, kind in (('DeviceID', 'DeviceID', 4, 'w'), ('MousePosition', 'MousePosition', 8, 'x')):
+            pc = int(result['resolution']['functions'][name], 16)
+            pos = image.file(pc, 4)
+            word, = struct.unpack_from('<I', changed, pos)
+            self.assertEqual(word & 0xffc00000, 0xb9400000 if kind == 'w' else 0xf9400000)
+            displacement = word >> 10 & 4095
+            updated = word & ~(4095 << 10) | ((displacement + step // (4 if kind == 'w' else 8)) << 10)
+            struct.pack_into('<I', changed, pos, updated)
+            expected_bridge['fields'][field] = hex(int(expected_bridge['fields'][field], 16) + step)
+
+        key = int(result['resolution']['functions']['Key'], 16)
+        old_slot = int(expected['bridge']['addresses']['KeySlot'], 16)
+        body = image.body(key)
+        accesses = []
+        for offset in range(0, len(body), 4):
+            pos = image.file(key + offset, 4)
+            word, = struct.unpack_from('<I', changed, pos)
+            if (word & 0xffc00000) in (0xf9400000, 0xf9000000) and ((word >> 5) & 31) == 20:
+                accesses.append((pos, word))
+        self.assertEqual(len(accesses), 2)
+        for pos, word in accesses:
+            struct.pack_into('<I', changed, pos, word + (1 << 10))
+        expected_bridge['addresses']['KeySlot'] = hex(old_slot + 8)
+        updated = resolve_profile(bytes(changed), metadata, expected, contract, expected['version'])
+        self.assertEqual(updated['bridge'], expected_bridge)
+        self.assertEqual(updated['patches'], expected['patches'])
+
+        broken = bytearray(binary)
+        patch = next(p for p in expected['patches'] if p['name'] == 'provider-keyboard-support')
+        site = int(patch['file_offset'], 16)
+        first, = struct.unpack_from('<I', broken, site)
+        struct.pack_into('<I', broken, site, first | 0x20)  # Change the returned constant.
+        with self.assertRaisesRegex(RuntimeError, 'replacement ABI changed'):
+            resolve_profile(bytes(broken), metadata, expected, contract, expected['version'])
+
+    @unittest.skipUnless(os.environ.get('ENDFIELD_163_FRAMEWORK'), 'Optional archived Endfield 1.6.3 fixture')
+    def test_endfield_contract_native_rules_match_archived_163_build(self):
+        binary = Path(os.environ['ENDFIELD_163_FRAMEWORK']).read_bytes()
+        image = Image(binary)
+        contract = json.loads((ROOT / 'signatures/com.gryphline.endfield.ios.json').read_text())
+        archived = load_profile('com.gryphline.endfield.ios-1.6.3')
+        native = {name: contract['functions'][name]
+                  for name in ('CallbackResolver', 'ResolveICall', 'NewStringImpl', 'NewString')}
+        functions = resolve_functions(image, None, native)
+        self.assertEqual(functions['NewString'], int(archived['bridge']['addresses']['NewString'], 16))
+        self.assertEqual(functions['ResolveICall'], int(archived['bridge']['addresses']['ResolveICall'], 16))
+        resolved = {'CallbackResolver': functions['CallbackResolver']}
+
+        # The 1.6.3 profile no longer records this diagnostic getter; its slot is still mapped.
+        presence_getter = 0x10728fbc
+        verify_function(image, presence_getter, contract['functions']['LegacyMousePresent'], resolved)
+        for name in ('NativeTime', 'QueueInputEvent', 'ScreenWidth',
+                     'ScreenHeight', 'CursorLock', 'CursorVisible', 'FrameCount'):
+            pc = int(archived['bridge']['addresses'][name], 16)
+            verify_function(image, pc, contract['functions'][name], resolved)
+        self.assertEqual(cached_callback_slot(image, presence_getter, 0, functions['CallbackResolver']),
+                         int(archived['bridge']['addresses']['LegacyMousePresentSlot'], 16))
+        for name in ('AddDevice', 'MouseMakeCurrent', 'CameraInput'):
+            verify_function(image, int(archived['bridge']['addresses'][name], 16),
+                            contract['functions'][name], resolved)
+
+        patches = {p['name']: p for p in archived['patches']}
+        starts = {
+            'initial-keyboard-input': int(patches['initial-keyboard-input']['file_offset'], 16),
+            'provider-keyboard-support': int(patches['provider-keyboard-support']['file_offset'], 16) - 0x50,
+            'inlined-initial-keyboard-input': int(patches['inlined-initial-keyboard-input']['file_offset'], 16) - 0x120,
+        }
+        for name, rule in contract['patches'].items():
+            body = image.body(starts[name])
+            pattern, mask = rule_bytes(rule)
+            candidates = [0] if rule.get('entry') and body[:len(pattern)] else list(scan(body, pattern, mask))
+            if rule.get('entry'):
+                self.assertTrue(body[:len(pattern)])
+            self.assertEqual(len(candidates), 1, name)
+            site = starts[name] + candidates[0] + rule['offset']
+            self.assertEqual(site, int(patches[name]['file_offset'], 16))
+            actual = binary[image.file(site, len(bytes.fromhex(rule['expected']))):][:len(bytes.fromhex(rule['expected']))]
+            self.assertEqual(actual.hex(), patches[name]['expected'])
+
     def test_native_contract_decodes_slots_return_sites_and_relocated_calls(self):
         data = fixture_image()
         struct.pack_into('<4I', data, 0x220, 0x90080008, 0x91000108, 0xf9401101, 0xd61f0020)
@@ -434,17 +746,6 @@ class SignatureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Expected BLR'):
             decode(Image(data), 0x10000244, 'return-pc')
 
-    @unittest.skipUnless(os.environ.get('HSR_ORIGINAL_FRAMEWORK'), 'Optional local HSR fixture')
-    def test_hsr_binary_reconstructs_regular_and_test_profiles(self):
-        binary = Path(os.environ['HSR_ORIGINAL_FRAMEWORK']).read_bytes()
-        contract = json.loads((ROOT / 'signatures/com.HoYoverse.hkrpgoversea.json').read_text())
-        for suffix in ('', '-platform-pc-settings-test'):
-            expected = load_profile('com.HoYoverse.hkrpgoversea-4.6.0' + suffix)
-            result = resolve_profile(binary, b'', expected, contract, expected['version'])
-            self.assertEqual(result['bridge'], expected['bridge'])
-            self.assertEqual(result['patches'], expected['patches'])
-            self.assertEqual(result['original_sha256'], expected['original_sha256'])
-
     @unittest.skipUnless(os.environ.get('HSR_47_APP'), 'Optional local HSR 4.7.0 fixture')
     def test_hsr_managed_names_reconstruct_both_47_profiles(self):
         app = Path(os.environ['HSR_47_APP'])
@@ -463,7 +764,7 @@ class SignatureTests(unittest.TestCase):
         # Reorder independent, non-writeback stack saves as a compiler scheduler could.
         changed = bytearray(binary)
         image = Image(changed)
-        helpers = resolve_functions(image, None, contract['managed']['helpers'])
+        helpers = resolve_functions(image, None, contract['helpers'])
         scroll = int(result['resolution']['functions']['UIScrollReturnFunction'], 16)
         for address in (helpers['strings'], helpers['types'], scroll):
             pos = image.file(address + 4, 8)

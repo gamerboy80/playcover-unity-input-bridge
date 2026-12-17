@@ -79,12 +79,14 @@ int main(void) {
     assert(!legacyKeyHeld('w') && legacyKeyUp('w') && !legacyKeyDown('w') && !legacyAnyHeld());
     assert(legacyKeyHeld(511) && !legacyKeyHeld(512));
     frame++; assert(!legacyKeyUp('w'));
-    assert(legacyKeyReads>0 && legacyKeyWrites==2);
     mouseState=(MouseState){.x=100,.y=200,.buttons=1,.sx=120,.sy=-240};legacySendMouse();
     frame++;
     float p[3];legacyPosition(p);assert(p[0]==100 && p[1]==200);
     assert(legacyDown(0)==GameLegacyButtons && legacyDown(0)==GameLegacyButtons &&
            legacyHeld(0)==GameLegacyButtons);
+    assert(legacyKeyHeld(323)==GameLegacyButtons && legacyKeyDown(323)==GameLegacyButtons &&
+           !legacyKeyUp(323));
+    assert(legacyAnyHeld()==GameLegacyButtons && legacyAnyDown()==GameLegacyButtons);
     float scroll[2];legacyScroll(scroll);assert(scroll[0]==120 && scroll[1]==-240);
     legacyScrollForCaller(scroll,GameUIScrollReturn);
     assert(scroll[0]==1 && scroll[1]==-2);
@@ -96,7 +98,9 @@ int main(void) {
     frame++;legacyScroll(scroll);assert(scroll[1]==0 && !legacyDown(0));
     mouseState.buttons=0;legacySendMouse();frame++;
     assert(legacyUp(0)==GameLegacyButtons && !legacyHeld(0));
+    assert(!legacyKeyHeld(323) && legacyKeyUp(323)==GameLegacyButtons && !legacyKeyDown(323));
     frame++;assert(!legacyUp(0));
+    assert(!legacyKeyUp(323));
     assert(legacyHeld(4)); // Preserve unrelated native mouse input.
     assert(legacyAxisRaw(NULL)==7);
     struct { uint64_t header[2]; int length; uint16_t text[8]; } name={.length=7,
@@ -116,5 +120,4 @@ int main(void) {
     memset(keys,0,sizeof(keys));legacySendKeyboard();frame++;
     assert(legacyKeyDown('w') && legacyKeyUp('w') && !legacyKeyHeld('w'));
     frame++;assert(!legacyKeyDown('w') && !legacyKeyUp('w'));
-    assert(legacyPositiveKeys>0 && legacyPositiveScrolls>0 && legacyNamedAxes>0);
 }

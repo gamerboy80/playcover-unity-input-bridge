@@ -1,0 +1,830 @@
+{
+  "schema_version": 1,
+  "id": "endfield-input-system-arm64-v29",
+  "bundle_id": "com.gryphline.endfield.ios",
+  "metadata": "endfield",
+  "functions": {
+    "CallbackResolver": {
+      "pattern": "f44fbea9fd7b01a9fd430091f30300aa10800094800000b4fd7b41a9f44fc2a8c0035fd6e00313aa3c7f0094010080d2ec780094",
+      "mask": "ff7fc0ffff7fc0ffff0380ffffffffff000000fc1f0000ffff7fc0ffff7fc0ffffffffffffffffff000000fcffffffff000000fc"
+    },
+    "ResolveICall": {
+      "pattern": "ff0302d1f85f04a9f65705a9f44f06a9fd7b07a9fdc30191f30300aa18018092f8ffeff2b25890941f0018eb08110054f40300aa1f5c00f1a2000054f4df0039",
+      "mask": "ff0380ffff7fc0ffff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffffffffffffffffff000000fcffffffff1f0000ffffffffffff0380ff1f0000ffff03c0ff"
+    },
+    "NewStringImpl": {
+      "pattern": "ff8301d1f85f02a9f65703a9f44f04a9fd7b05a9fd430191e103012af3230091e82300910c91ff97e87f4039091d0013eaaf40a93f01007153b1939a76b1889a",
+      "mask": "ff0380ffff7fc0ffff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffff0380ffff0380ff000000fcff03c0ffffffffffff7fc0ffff0380ffffffffffffffffff"
+    },
+    "NewString": {
+      "thunk_of": "NewStringImpl"
+    },
+    "AddDevice": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "InputSystem",
+      "method": "AddDevice",
+      "parameters": 3,
+      "registration_anchor": {
+        "pattern": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f50302aaf30301aaf40300aa568a03b0",
+        "mask": "ff0380ffff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffffffffffffffffff1f00009f"
+      },
+      "verify": {
+        "pattern": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f50302aaf30301aaf40300aa568a03b0",
+        "mask": "ff0380ffff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffffffffffffffffff1f00009f"
+      }
+    },
+    "MouseMakeCurrent": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "Mouse",
+      "method": "MakeCurrent",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "f657bda9f44f01a9fd7b02a9fd830091f30300aa15000094",
+        "mask": "ff7fc0ffff7fc0ffff7fc0ffff0380ffffffffff000000fc"
+      },
+      "verify": {
+        "pattern": "f657bda9f44f01a9fd7b02a9fd830091f30300aa15000094",
+        "mask": "ff7fc0ffff7fc0ffff7fc0ffff0380ffffffffff000000fc"
+      }
+    },
+    "MouseCurrent": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "Mouse",
+      "method": "get_current",
+      "parameters": 0
+    },
+    "KeyboardCurrent": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "Keyboard",
+      "method": "get_current",
+      "parameters": 0
+    },
+    "DeviceID": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "InputDevice",
+      "method": "get_deviceId",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "000040b9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      },
+      "verify": {
+        "pattern": "000040b9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      }
+    },
+    "StateBlock": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "InputControl",
+      "method": "get_stateBlock",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "080441a9e00308aac0035fd6",
+        "mask": "ff7fc0ffffffffffffffffff"
+      },
+      "verify": {
+        "pattern": "080441a9e00308aac0035fd6",
+        "mask": "ff7fc0ffffffffffffffffff"
+      }
+    },
+    "MousePosition": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "Pointer",
+      "method": "get_position",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "000040f9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      },
+      "verify": {
+        "pattern": "000040f9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      }
+    },
+    "MouseDelta": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "Pointer",
+      "method": "get_delta",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "000040f9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      },
+      "verify": {
+        "pattern": "000040f9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      }
+    },
+    "MouseScroll": {
+      "module": "Unity.InputSystem.dll",
+      "namespace": "UnityEngine.InputSystem",
+      "class": "Mouse",
+      "method": "get_scroll",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "000040f9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      },
+      "verify": {
+        "pattern": "000040f9c0035fd6",
+        "mask": "ff03c0ffffffffff"
+      }
+    },
+    "LegacyMousePresent": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "get_mousePresent",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "Key": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetKeyInt",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "KeyDown": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetKeyDownInt",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "KeyUp": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetKeyUpInt",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "AnyKey": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "get_anyKey",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "AnyKeyDown": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "get_anyKeyDown",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "LegacyMousePosition": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "get_mousePosition_Injected",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "LegacyMouseScroll": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "get_mouseScrollDelta_Injected",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "MouseButton": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetMouseButton",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "MouseButtonDown": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetMouseButtonDown",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "MouseButtonUp": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetMouseButtonUp",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "Axis": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetAxis",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "AxisRaw": {
+      "module": "UnityEngine.InputLegacyModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Input",
+      "method": "GetAxisRaw",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "NativeTime": {
+      "module": "UnityEngine.InputModule.dll",
+      "namespace": "UnityEngineInternal.Input",
+      "class": "NativeInputSystem",
+      "method": "get_currentTime",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "QueueInputEvent": {
+      "module": "UnityEngine.InputModule.dll",
+      "namespace": "UnityEngineInternal.Input",
+      "class": "NativeInputSystem",
+      "method": "QueueInputEvent",
+      "parameters": 1,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 1
+      },
+      "abi": "cached-callback",
+      "arguments": 1,
+      "resolver": "CallbackResolver"
+    },
+    "ScreenWidth": {
+      "module": "UnityEngine.CoreModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Screen",
+      "method": "get_width",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "ScreenHeight": {
+      "module": "UnityEngine.CoreModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Screen",
+      "method": "get_height",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "CursorLock": {
+      "module": "UnityEngine.CoreModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Cursor",
+      "method": "get_lockState",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "CursorVisible": {
+      "module": "UnityEngine.CoreModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Cursor",
+      "method": "get_visible",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "FrameCount": {
+      "module": "UnityEngine.CoreModule.dll",
+      "namespace": "UnityEngine",
+      "class": "Time",
+      "method": "get_frameCount",
+      "parameters": 0,
+      "registration_anchor": {
+        "abi": "cached-callback",
+        "arguments": 0
+      },
+      "abi": "cached-callback",
+      "arguments": 0,
+      "resolver": "CallbackResolver"
+    },
+    "CameraUtils": {
+      "module": "Gameplay.Beyond.dll",
+      "namespace": "Beyond.Gameplay.View",
+      "class": "CameraUtils",
+      "method": "get_cameraManager",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "f44fbea9fd7b01a9fd430091f30300aa34af099088d64039c8000037e06d09f0004031916e1a6e952800805288d60039c8be09b008a13191080140f9082140f9",
+        "mask": "ff7fc0ffff7fc0ffff0380ffffffffff1f00009fff03c0ff1f00f8ff1f00009fff0380ff000000fcffffffffff03c0ff1f00009fff0380ffff03c0ffff03c0ff"
+      },
+      "verify": {
+        "pattern": "f44fbea9fd7b01a9fd430091f30300aa34af099088d64039c8000037e06d09f0004031916e1a6e952800805288d60039c8be09b008a13191080140f9082140f9",
+        "mask": "ff7fc0ffff7fc0ffff0380ffffffffff1f00009fff03c0ff1f00f8ff1f00009fff0380ff000000fcffffffffff03c0ff1f00009fff0380ffff03c0ffff03c0ff"
+      }
+    },
+    "CameraInput": {
+      "module": "Gameplay.Beyond.dll",
+      "namespace": "Beyond.Gameplay.View",
+      "class": "CameraManager",
+      "method": "OnInput",
+      "parameters": 2,
+      "registration_anchor": {
+        "pattern": "e923bd6df44f01a9fd7b02a9fd8300912840201e0940201ef30300aa68bf09b0",
+        "mask": "ff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffffffffffffffffff1f00009f"
+      },
+      "verify": {
+        "pattern": "e923bd6df44f01a9fd7b02a9fd8300912840201e0940201ef30300aa68bf09b0",
+        "mask": "ff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffffffffffffffffff1f00009f"
+      }
+    },
+    "InitialInputType": {
+      "module": "Common.Beyond.dll",
+      "namespace": "Beyond",
+      "class": "LocalDeviceInfoProvider",
+      "method": "get_initialInputType",
+      "parameters": 0,
+      "registration_anchor": {
+        "pattern": "68fe09d008a13191080140f9084140f9680000b520008052c0035fd603f945f9",
+        "mask": "1f00009fff0380ffff03c0ffff03c0ff1f0000ffffffffffffffffffff03c0ff"
+      },
+      "verify": {
+        "pattern": "68fe09d008a13191080140f9084140f9680000b520008052c0035fd603f945f9",
+        "mask": "1f00009fff0380ffff03c0ffff03c0ff1f0000ffffffffffffffffffff03c0ff"
+      }
+    },
+    "SupportsInputType": {
+      "module": "Common.Beyond.dll",
+      "namespace": "Beyond",
+      "class": "LocalDeviceInfoProvider",
+      "method": "SupportsInputType",
+      "parameters": 1,
+      "registration_anchor": {
+        "pattern": "fd7bbfa9fd030091e30302aae20301aa68fe09d008a13191080140f9084140f9",
+        "mask": "ff7fc0ffff0380ffffffffffffffffff1f00009fff0380ffff03c0ffff03c0ff"
+      },
+      "verify": {
+        "pattern": "fd7bbfa9fd030091e30302aae20301aa68fe09d008a13191080140f9084140f9",
+        "mask": "ff7fc0ffff0380ffffffffffffffffff1f00009fff0380ffff03c0ffff03c0ff"
+      }
+    },
+    "DeviceInfoInit": {
+      "module": "Common.Beyond.dll",
+      "namespace": "Beyond",
+      "class": "DeviceInfo",
+      "method": "Init",
+      "parameters": 1,
+      "registration_anchor": {
+        "pattern": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f40301aaf30300aab5ee0990",
+        "mask": "ff7fc0ffff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffffffffff1f00009f"
+      },
+      "verify": {
+        "pattern": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f40301aaf30300aab5ee0990",
+        "mask": "ff7fc0ffff7fc0ffff7fc0ffff7fc0ffff0380ffffffffffffffffff1f00009f"
+      }
+    }
+  },
+  "extract": {
+    "InputSystemTypeSlot": {
+      "function": "AddDevice",
+      "kind": "typed-static",
+      "select": "slot",
+      "alignment": 8
+    },
+    "StaticFields": {
+      "function": "AddDevice",
+      "kind": "typed-static",
+      "select": "static",
+      "minimum": 8,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "StaticFieldsKeyboard": {
+      "function": "KeyboardCurrent",
+      "kind": "typed-static",
+      "select": "static",
+      "minimum": 8,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "StaticFieldsMouse": {
+      "function": "MouseCurrent",
+      "kind": "typed-static",
+      "select": "static",
+      "minimum": 8,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "StaticFieldsCamera": {
+      "function": "CameraUtils",
+      "kind": "typed-static",
+      "select": "static",
+      "minimum": 8,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "StaticInputManager": {
+      "function": "AddDevice",
+      "kind": "typed-static",
+      "select": "member",
+      "minimum": 0,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "KeyboardTypeSlot": {
+      "function": "KeyboardCurrent",
+      "kind": "typed-static",
+      "select": "slot",
+      "alignment": 8
+    },
+    "StaticKeyboard": {
+      "function": "KeyboardCurrent",
+      "kind": "typed-static",
+      "select": "member",
+      "minimum": 0,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "MouseTypeSlot": {
+      "function": "MouseCurrent",
+      "kind": "typed-static",
+      "select": "slot",
+      "alignment": 8
+    },
+    "StaticMouse": {
+      "function": "MouseCurrent",
+      "kind": "typed-static",
+      "select": "member",
+      "minimum": 0,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "CameraManagerTypeSlot": {
+      "function": "CameraUtils",
+      "kind": "typed-static",
+      "select": "slot",
+      "alignment": 8
+    },
+    "CameraStaticMember": {
+      "function": "CameraUtils",
+      "kind": "typed-static",
+      "select": "member",
+      "minimum": 0,
+      "maximum": 65536,
+      "alignment": 8
+    },
+    "LegacyMousePresentSlot": {
+      "function": "LegacyMousePresent",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 0,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "KeySlot": {
+      "function": "Key",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "KeyDownSlot": {
+      "function": "KeyDown",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "KeyUpSlot": {
+      "function": "KeyUp",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "AnyKeySlot": {
+      "function": "AnyKey",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 0,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "AnyKeyDownSlot": {
+      "function": "AnyKeyDown",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 0,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "MousePositionSlot": {
+      "function": "LegacyMousePosition",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "MouseScrollSlot": {
+      "function": "LegacyMouseScroll",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "MouseButtonSlot": {
+      "function": "MouseButton",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "MouseButtonDownSlot": {
+      "function": "MouseButtonDown",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "MouseButtonUpSlot": {
+      "function": "MouseButtonUp",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "AxisSlot": {
+      "function": "Axis",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "AxisRawSlot": {
+      "function": "AxisRaw",
+      "kind": "callback-slot",
+      "abi": "cached-callback",
+      "arguments": 1,
+      "alignment": 8,
+      "resolver": "CallbackResolver"
+    },
+    "DeviceID": {
+      "function": "DeviceID",
+      "pattern": "000040b9c0035fd6",
+      "mask": "ff03c0ffffffffff",
+      "kind": "load",
+      "offset": 0,
+      "minimum": 8,
+      "maximum": 4096,
+      "alignment": 4
+    },
+    "StateBlock": {
+      "function": "StateBlock",
+      "pattern": "080441a9e00308aac0035fd6",
+      "mask": "ff7fc0ffffffffffffffffff",
+      "kind": "pair-load",
+      "offset": 0,
+      "minimum": 8,
+      "maximum": 4096,
+      "alignment": 4
+    },
+    "MousePosition": {
+      "function": "MousePosition",
+      "pattern": "000040f9c0035fd6",
+      "mask": "ff03c0ffffffffff",
+      "kind": "load",
+      "offset": 0,
+      "minimum": 8,
+      "maximum": 4096,
+      "alignment": 4
+    },
+    "MouseDelta": {
+      "function": "MouseDelta",
+      "pattern": "000040f9c0035fd6",
+      "mask": "ff03c0ffffffffff",
+      "kind": "load",
+      "offset": 0,
+      "minimum": 8,
+      "maximum": 4096,
+      "alignment": 4
+    },
+    "MouseScroll": {
+      "function": "MouseScroll",
+      "pattern": "000040f9c0035fd6",
+      "mask": "ff03c0ffffffffff",
+      "kind": "load",
+      "offset": 0,
+      "minimum": 8,
+      "maximum": 4096,
+      "alignment": 4
+    }
+  },
+  "equal": [
+    [
+      "StaticFields",
+      "StaticFieldsKeyboard"
+    ],
+    [
+      "StaticFields",
+      "StaticFieldsMouse"
+    ],
+    [
+      "StaticFields",
+      "StaticFieldsCamera"
+    ]
+  ],
+  "addresses": {
+    "InputSystemType": "InputSystemTypeSlot",
+    "KeyboardType": "KeyboardTypeSlot",
+    "MouseType": "MouseTypeSlot",
+    "NewString": "NewString",
+    "AddDevice": "AddDevice",
+    "MouseMakeCurrent": "MouseMakeCurrent",
+    "NativeTime": "NativeTime",
+    "QueueInputEvent": "QueueInputEvent",
+    "ScreenWidth": "ScreenWidth",
+    "ScreenHeight": "ScreenHeight",
+    "CursorLock": "CursorLock",
+    "CursorVisible": "CursorVisible",
+    "EnableMouseProcessing": null,
+    "LegacyMousePresentSlot": "LegacyMousePresentSlot",
+    "KeySlot": "KeySlot",
+    "KeyDownSlot": "KeyDownSlot",
+    "KeyUpSlot": "KeyUpSlot",
+    "AnyKeySlot": "AnyKeySlot",
+    "AnyKeyDownSlot": "AnyKeyDownSlot",
+    "MousePositionSlot": "MousePositionSlot",
+    "MouseScrollSlot": "MouseScrollSlot",
+    "MouseButtonSlot": "MouseButtonSlot",
+    "MouseButtonDownSlot": "MouseButtonDownSlot",
+    "MouseButtonUpSlot": "MouseButtonUpSlot",
+    "AxisSlot": "AxisSlot",
+    "AxisRawSlot": "AxisRawSlot",
+    "FrameCount": "FrameCount",
+    "UIScrollReturn": null,
+    "ScrollWrapperReturn": null,
+    "ResolveICall": "ResolveICall",
+    "CameraManagerType": "CameraManagerTypeSlot",
+    "CameraStaticOffset": "CameraStaticMember",
+    "CameraInput": "CameraInput"
+  },
+  "fields": {
+    "StaticFields": "StaticFields",
+    "StaticInputManager": "StaticInputManager",
+    "StaticKeyboard": "StaticKeyboard",
+    "StaticMouse": "StaticMouse",
+    "DeviceID": "DeviceID",
+    "StateBlock": "StateBlock",
+    "MousePosition": "MousePosition",
+    "MouseDelta": "MouseDelta",
+    "MouseScroll": "MouseScroll"
+  },
+  "patches": {
+    "initial-keyboard-input": {
+      "function": "InitialInputType",
+      "entry": true,
+      "pattern": "68fe09d008a13191",
+      "mask": "1f00009fff0380ff",
+      "offset": 0,
+      "expected": "68fe09d008a13191",
+      "expected_mask": "1f00009fff0380ff",
+      "replacement": "00008052c0035fd6"
+    },
+    "provider-keyboard-support": {
+      "function": "SupportsInputType",
+      "pattern": "a202003588ad099008611d91000140f908e040b948000035f0ee8d95",
+      "mask": "1f0000ff1f00009fff0380ffff03c0ffff03c0ff1f0000ff000000fc",
+      "offset": 28,
+      "expected": "000080d2fd7bc1a815000014",
+      "expected_mask": "ffffffffffffffff000000fc",
+      "replacement": "20008052fd7bc1a8c0035fd6"
+    },
+    "inlined-initial-keyboard-input": {
+      "function": "DeviceInfoInit",
+      "pattern": "a80240f9094140f9490a00b5",
+      "mask": "ff03c0ffff03c0ff1f0000ff",
+      "offset": 12,
+      "expected": "33008052",
+      "replacement": "13008052"
+    }
+  }
+}

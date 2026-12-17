@@ -269,50 +269,6 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.state(), before)
         self.assertFalse((self.app / module.LIBRARY).exists())
 
-    def test_legacy_signature_records_can_be_upgraded(self):
-        self.install()
-        module.restore(self.app, self.state(), self.profile, self.local)
-        state = self.state()
-        state['original'] = {p: value for p, value in state['original'].items()
-                             if '_CodeSignature/' not in p}
-        module.save_state(state, self.local)
-        self.install()
-        self.assertIn('_CodeSignature/CodeResources', self.state()['original'])
-
-    def test_legacy_partial_signature_backup_can_be_reapplied(self):
-        extra = 'Frameworks/Other.framework/_CodeSignature/CodeResources'
-        (self.app / extra).parent.mkdir(parents=True)
-        (self.app / extra).write_bytes(b'other framework signature')
-        self.install()
-        module.restore(self.app, self.state(), self.profile, self.local)
-        state = self.state()
-        state['original'] = {p: value for p, value in state['original'].items()
-                             if '_CodeSignature/' not in p}
-        module.save_state(state, self.local)
-        fixtures.shutil.rmtree(self.local / 'original/Frameworks/Other.framework')
-        self.install()
-        self.assertEqual((self.local / 'original' / extra).read_bytes(), b'other framework signature')
-        self.assertEqual(self.state()['original'][extra], module.digest(self.app / extra))
-
-    def test_legacy_reapply_accepts_only_registered_resigning_of_the_same_code(self):
-        main = self.app / self.profile['executable']
-        main.write_bytes(fixtures.PatchTests().signed_executable(b'old signature'))
-        self.install()
-        module.restore(self.app, self.state(), self.profile, self.local)
-        state = self.state()
-        state['original'] = {p: value for p, value in state['original'].items() if '_CodeSignature/' not in p}
-        module.save_state(state, self.local)
-        registry = module.bridge_registry.load(self.app, self.profile['bundle_id'], self.profile['version'], self.profile['executable'])
-        staged = self.root / 'resigned.app'
-        fixtures.shutil.copytree(self.app, staged)
-        (staged / self.profile['executable']).write_bytes(fixtures.PatchTests().signed_executable(b'new longer signature'))
-        module.bridge_registry.begin(registry, {}, staged)
-        fixtures.shutil.copy2(staged / self.profile['executable'], main)
-        module.bridge_registry.finish(registry, self.app)
-        self.install()
-        self.assertEqual(self.state()['status'], 'installed')
-        self.assertEqual(self.state()['original'][self.profile['executable']], state['original'][self.profile['executable']])
-
     def test_restore_rejects_extra_backup_signature_and_reapply_rejects_live_changes(self):
         self.install()
         extra = self.local / 'original/_CodeSignature/extra'
@@ -399,8 +355,8 @@ class RecoveryTests(unittest.TestCase):
         plugin = self.app / 'Frameworks/UserPlugins/Example.dylib'
         plugin.parent.mkdir()
         plugin.write_bytes(b'custom plugin')
-        main.write_bytes(module.link_library(
-            fixtures.PatchTests().signed_executable(b'new plugin signature, different size')))
+        main.write_bytes(fixtures.add_dylib(
+            fixtures.PatchTests().signed_executable(b'new plugin signature, different size'), module.LOAD_PATH))
         (self.app / '_CodeSignature/CodeResources').write_bytes(b'plugin resource seal')
         return plugin
 
@@ -446,7 +402,7 @@ class RecoveryTests(unittest.TestCase):
         record = (registry_root / 'state.json').read_bytes()
         changed_code = bytearray(resigned)
         changed_code[600] ^= 1
-        changed_loads = module.add_dylib(bytearray(resigned), '@executable_path/unknown.dylib')
+        changed_loads = fixtures.add_dylib(bytearray(resigned), '@executable_path/unknown.dylib')
         for contents, valid_signature in ((changed_code, True), (changed_loads, True), (resigned, False)):
             with self.subTest(valid_signature=valid_signature, contents=contents[:32]):
                 main.write_bytes(contents)
@@ -492,16 +448,6 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.state()['status'], 'prepared')
         module.restore(self.app, self.state(), self.profile, self.local)
         self.assertEqual(self.state()['status'], 'restored')
-
-    def test_legacy_backup_for_other_profile_is_skipped(self):
-        legacy = self.root / '.local'
-        legacy.mkdir()
-        (legacy / 'state.json').write_text(json.dumps({
-            'profile': self.profile['id'],
-            'original': {self.profile['framework_binary']: load_profile()['original_sha256']},
-        }))
-        target = load_profile('zzz-test')
-        self.assertEqual(module.local_directory(target), legacy / target['id'])
 
     def test_update_signing_failure_keeps_the_current_install(self):
         self.install()

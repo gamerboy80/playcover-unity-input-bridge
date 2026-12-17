@@ -53,12 +53,7 @@
       "ScreenHeight": "0x138906ac",
       "CursorLock": "0x1380e1c8",
       "CursorVisible": "0x1380e1a8",
-      "ReadVector2": "0x9b2cd20",
       "EnableMouseProcessing": "0xb0a61d4",
-      "GetMouseProcessing": "0xb0a60d4",
-      "MouseProcessingEnabled": "0xb0a5f50",
-      "ReadProcessedScroll": "0xb0a5bf0",
-      "LegacyMousePresent": "0x138d4d8c",
       "LegacyMousePresentSlot": "0x1c69aef8"
     },
     "fields": {

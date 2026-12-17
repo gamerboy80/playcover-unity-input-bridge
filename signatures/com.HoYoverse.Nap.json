@@ -475,11 +475,7 @@
     "ScreenHeight": "ScreenHeight",
     "CursorLock": "CursorLock",
     "CursorVisible": "CursorVisible",
-    "LegacyMousePresent": "LegacyMousePresent",
     "EnableMouseProcessing": "EnableMouseProcessing",
-    "GetMouseProcessing": "GetMouseProcessing",
-    "MouseProcessingEnabled": "MouseProcessingEnabled",
-    "ReadProcessedScroll": "ReadProcessedScroll",
     "Statics": "MouseStatics",
     "LegacyMousePresentSlot": "PresenceSlot"
   },

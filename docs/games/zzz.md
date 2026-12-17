@@ -313,8 +313,8 @@ The resulting runtime reported `legacyMousePresent=1`, with the callback called
 throughout UI updates. Physical gestures produced matched nonzero control and
 processed-scroll samples. Physical trackpad scrolling was confirmed on
 2026-11-01. Camera zoom and other mouse hardware have not been independently
-tested. Diagnostics are bounded to 30 aggregate lines, at most one per second,
-without input coordinates.
+tested. The scroll trace used for this check has since been removed from the
+bridge.
 
 ## Capture after Dock activation
 

@@ -6,7 +6,7 @@ import json
 import struct
 
 from macho import _commands
-from profiles import require, validate
+from profiles import contract_sha256, require, validate
 
 
 def unique(values, label):
@@ -266,6 +266,179 @@ class Metadata:
         return unique(results, f'{namespace}.{name}.{spec["method"]}')
 
 
+class EndfieldMetadata:
+    """Strict IL2CPP v29 reader for standard metadata headers and tables."""
+    type_stride = 92
+    method_stride = 32
+    image_stride = 40
+    module_bias = -1
+
+    def __init__(self, data):
+        self.data = data
+        require(len(data) >= 0x110, 'Truncated IL2CPP v29 metadata header')
+        magic, version = struct.unpack_from('<Ii', data, 0)
+        require(magic == 0xfab11baf and version == 29, 'Unsupported IL2CPP metadata header')
+        literal_offset, literal_size = struct.unpack_from('<II', data, 8)
+        require(literal_offset >= 0x110 and literal_offset + literal_size <= len(data),
+                'Invalid IL2CPP string-literal table bounds')
+        self.strings, self.string_size = struct.unpack_from('<II', data, 24)
+        require(self.strings >= 0x110 and self.string_size > 0 and
+                self.strings + self.string_size <= len(data) and
+                data[self.strings + self.string_size - 1] == 0,
+                'Invalid IL2CPP string table bounds')
+
+        def table(label, offset, size, stride):
+            require(offset >= 0x110 and size > 0 and size % stride == 0 and
+                    offset + size <= len(data), f'Invalid IL2CPP {label} table bounds')
+            return offset, size // stride
+
+        self.methods_offset, self.method_count = table('method', *struct.unpack_from('<II', data, 48),
+                                                       self.method_stride)
+        self.types_offset, self.type_count = table('type', *struct.unpack_from('<II', data, 160),
+                                                   self.type_stride)
+        self.images_offset, self.image_count = table('image', *struct.unpack_from('<II', data, 168),
+                                                     self.image_stride)
+        self._cache = {}
+
+        self._type_name = []
+        self._type_namespace = []
+        self._type_start = []
+        self._type_count = []
+        for index in range(self.type_count):
+            base = self.types_offset + index * self.type_stride
+            name, namespace = struct.unpack_from('<II', data, base)
+            self._check_string(name)
+            self._check_string(namespace)
+            start = struct.unpack_from('<I', data, base + 36)[0]
+            count = struct.unpack_from('<H', data, base + 68)[0]
+            if start == 0xffffffff:
+                require(count == 0, f'Invalid IL2CPP type method range at type {index}')
+            else:
+                require(count > 0 and start + count <= self.method_count,
+                        f'Invalid IL2CPP type method range at type {index}')
+            self._type_name.append(name)
+            self._type_namespace.append(namespace)
+            self._type_start.append(start)
+            self._type_count.append(count)
+
+        ranges = sorted((start, count, index) for index, (start, count) in
+                        enumerate(zip(self._type_start, self._type_count)) if start != 0xffffffff)
+        cursor = 0
+        for start, count, _ in ranges:
+            require(start == cursor, 'IL2CPP type method ranges are not contiguous')
+            cursor += count
+        require(cursor == self.method_count, 'IL2CPP type method ranges do not cover every method')
+
+        self.image_names = []
+        self.image_of_type = [None] * self.type_count
+        image_types = []
+        intervals = []
+        for index in range(self.image_count):
+            base = self.images_offset + index * self.image_stride
+            name = struct.unpack_from('<I', data, base)[0]
+            type_start, type_count = struct.unpack_from('<II', data, base + 8)
+            self._check_string(name)
+            require(type_count > 0 and type_start + type_count <= self.type_count,
+                    f'Invalid IL2CPP image type range at image {index}')
+            self.image_names.append(self.text(name))
+            image_types.append((type_start, type_count))
+            intervals.append((type_start, type_start + type_count, index))
+        cursor = 0
+        for start, end, index in sorted(intervals):
+            require(start == cursor, 'IL2CPP image type ranges are not contiguous')
+            for type_index in range(start, end):
+                self.image_of_type[type_index] = index
+            cursor = end
+        require(cursor == self.type_count, 'IL2CPP image type ranges do not cover every type')
+
+        self._image_method_start = [None] * self.image_count
+        method_intervals = []
+        for index, (type_start, type_count) in enumerate(image_types):
+            starts = [self._type_start[type_index]
+                      for type_index in range(type_start, type_start + type_count)
+                      if self._type_start[type_index] != 0xffffffff]
+            if not starts:
+                continue
+            first = min(starts)
+            end = max(start + self._type_count[type_index]
+                      for type_index in range(type_start, type_start + type_count)
+                      for start in (self._type_start[type_index],)
+                      if start != 0xffffffff)
+            total = sum(self._type_count[type_index]
+                        for type_index in range(type_start, type_start + type_count)
+                        if self._type_start[type_index] != 0xffffffff)
+            require(end - first == total, 'Invalid IL2CPP image method range')
+            self._image_method_start[index] = first
+            method_intervals.append((first, end, index))
+        cursor = 0
+        for first, end, index in sorted(method_intervals):
+            require(first == cursor, 'IL2CPP image method ranges are not contiguous')
+            cursor = end
+        require(cursor == self.method_count, 'IL2CPP image method ranges do not cover every method')
+
+        for start, count, type_index in ranges:
+            image = self.image_of_type[type_index]
+            origin = self._image_method_start[image]
+            require(origin is not None, 'IL2CPP method has no owning image')
+            for row in range(start, start + count):
+                base = self.methods_offset + row * self.method_stride
+                name, declaring = struct.unpack_from('<II', data, base)
+                self._check_string(name)
+                require(declaring == type_index, 'IL2CPP method declaring type is inconsistent')
+                token = struct.unpack_from('<I', data, base + 20)[0]
+                require(token >> 24 == 6 and (token & 0xffffff) == row - origin + 1,
+                        'Invalid IL2CPP method token')
+
+        self.classes = {}
+        for type_index in range(self.type_count):
+            key = (self.text(self._type_namespace[type_index]), self.text(self._type_name[type_index]))
+            self.classes.setdefault(key, []).append(type_index)
+
+    def _check_string(self, index):
+        if index == 0xffffffff:
+            return
+        require(index < self.string_size, 'Invalid IL2CPP metadata string index')
+        start = self.strings + index
+        require(self.data.find(b'\0', start, self.strings + self.string_size) >= 0,
+                'Unterminated IL2CPP metadata name')
+
+    def text(self, index):
+        if index == 0xffffffff:
+            return ''
+        if index in self._cache:
+            return self._cache[index]
+        require(index < self.string_size, 'Invalid IL2CPP metadata string index')
+        start = self.strings + index
+        end = self.data.find(b'\0', start, self.strings + self.string_size)
+        require(end >= 0, 'Unterminated IL2CPP metadata name')
+        try:
+            value = self.data[start:end].decode('utf-8')
+        except UnicodeDecodeError as error:
+            raise RuntimeError('IL2CPP metadata names use an unsupported encoding') from error
+        self._cache[index] = value
+        return value
+
+    def method(self, spec):
+        require(0 <= spec['parameters'] < 65536, 'Unsupported method parameter count')
+        namespace, name = spec['namespace'], spec['class']
+        results = []
+        for type_index in self.classes.get((namespace, name), []):
+            if 'module' in spec and self.image_names[self.image_of_type[type_index]] != spec['module']:
+                continue
+            start = self._type_start[type_index]
+            if start == 0xffffffff:
+                continue
+            for row in range(start, start + self._type_count[type_index]):
+                base = self.methods_offset + row * self.method_stride
+                string = struct.unpack_from('<I', self.data, base)[0]
+                if (self.text(string) == spec['method'] and
+                        struct.unpack_from('<H', self.data, base + 30)[0] == spec['parameters']):
+                    token = struct.unpack_from('<I', self.data, base + 20)[0]
+                    require(token >> 24 == 6, 'Invalid method token')
+                    results.append(token & 0xffffff)
+        return unique(results, f'{namespace}.{name}.{spec["method"]}')
+
+
 def rule_bytes(rule):
     pattern = bytes.fromhex(rule['pattern'])
     mask = bytes.fromhex(rule.get('mask', 'ff' * len(pattern)))
@@ -388,13 +561,36 @@ class HsrMethods:
         return unique(candidates, f'{rule["class"]}.{rule["method"]}')
 
 
+def is_adrp(word):
+    return word & 0x9f000000 == 0x90000000
+
+
+def adrp_page(pc, word):
+    return (pc & ~4095) + signed((((word >> 5) & 0x7ffff) << 2) | ((word >> 29) & 3), 21) * 4096
+
+
+def writable_slot(image, address, size=8):
+    return (address % 8 == 0 and
+            any(segment == '__DATA' and vm <= address and address + size <= vm + length
+                for segment, vm, length, _, _ in image.segments))
+
+
+def resolver_for(rule, functions, fallback=None):
+    """Return the resolved address of a cached-callback rule's resolver, if it names one."""
+    name = rule.get('resolver', fallback)
+    if name is None:
+        return None
+    require(functions is not None and name in functions, f'resolver {name} was not resolved')
+    return functions[name]
+
+
 def callback_slot(image, address, arguments=0):
     body = image.body(address)
     require(len(body) >= 12, 'Truncated callback wrapper')
     words = [word for word, in struct.iter_unpack('<I', body[:24])]
     page = words[0]
-    require(page & 0x9f000000 == 0x90000000, 'Expected ADRP in callback wrapper')
-    slot = (address & ~4095) + signed(((page >> 5) & 0x7ffff) * 4 + ((page >> 29) & 3), 21) * 4096
+    require(is_adrp(page), 'Expected ADRP in callback wrapper')
+    slot = adrp_page(address, page)
     base = page & 31
     scratch = [base]
     at = 1
@@ -429,26 +625,389 @@ def callback_slot(image, address, arguments=0):
     require(all(arguments <= reg <= 17 for reg in scratch),
             'Callback wrapper clobbers a reserved or argument register')
     require(words[at + 1] == (0xd61f0000 | ((load & 31) << 5)), 'Callback wrapper does not branch to its loaded pointer')
-    require(slot % 8 == 0 and any(segment == '__DATA' and vm <= slot and slot + 8 <= vm + size
-                                  for segment, vm, size, _, _ in image.segments),
-            'Callback slot is misaligned or outside writable data')
+    require(writable_slot(image, slot), 'Callback slot is misaligned or outside writable data')
     return slot
 
 
-def verify_function(image, address, rule):
+def _cached_instruction(word):
+    """Decode the small ARM64 subset used by Endfield cached callback wrappers."""
+    if is_adrp(word):
+        return ('adrp', word & 31, word)
+    if (word & 0xff800000) == 0x91000000:
+        imm = (word >> 10) & 4095
+        if word & (1 << 22):
+            imm <<= 12
+        return ('add', word & 31, (word >> 5) & 31, imm)
+    if (word & 0xff800000) == 0xd1000000:
+        imm = (word >> 10) & 4095
+        if word & (1 << 22):
+            imm <<= 12
+        return ('sub', word & 31, (word >> 5) & 31, imm)
+    if (word & 0xffe0ffe0) == 0xaa0003e0:
+        return ('mov', word & 31, (word >> 16) & 31)
+    if word >> 30 == 2 and (word >> 27) & 7 == 5 and not (word >> 26) & 1:
+        mode = (word >> 23) & 7
+        if mode in (1, 2, 3):
+            return ('pair', 'load' if (word >> 22) & 1 else 'store', mode,
+                    signed((word >> 15) & 127, 7) * 8, (word >> 5) & 31, word & 31,
+                    (word >> 10) & 31)
+    if (word & 0xffc00000) == 0xf9400000:
+        return ('ldr', word & 31, (word >> 5) & 31, ((word >> 10) & 4095) * 8)
+    if (word & 0xffc00000) == 0xf9000000:
+        return ('str', word & 31, (word >> 5) & 31, ((word >> 10) & 4095) * 8)
+    if (word & 0xff000000) == 0xb5000000:
+        return ('cbnz', word & 31, signed((word >> 5) & 0x7ffff, 19) * 4)
+    if (word & 0xfc000000) == 0x94000000:
+        return ('bl', signed(word & 0x3ffffff, 26) * 4)
+    if (word & 0xfffffc1f) == 0xd61f0000:
+        return ('br', (word >> 5) & 31)
+    if (word & 0xfc000000) == 0x14000000:
+        return ('b', signed(word & 0x3ffffff, 26) * 4)
+    return ('other', word)
+
+
+def _cached_base(state, register):
+    if register == 31:
+        return ('sp', state['sp'])
+    return state['regs'][register]
+
+
+def _cached_address(base, offset):
+    if base is None:
+        raise RuntimeError('Unknown base register in cached callback wrapper')
+    if base[0] == 'sp':
+        return ('sp', base[1] + offset)
+    if base[0] == 'addr':
+        return ('mem', base[1] + offset)
+    raise RuntimeError('Unsupported base register in cached callback wrapper')
+
+
+def _cached_read(state, register):
+    if register == 31:
+        return ('zero',)
+    return state['regs'][register]
+
+
+def _cached_write(state, register, value):
+    if register == 31:
+        return
+    state['regs'][register] = value
+
+
+def _cached_initial_state():
+    regs = [('arg', i) if i < 8 else ('initial', i) for i in range(31)]
+    return {'regs': regs, 'sp': 0, 'memory': {}, 'slots': [], 'stores': [],
+            'bls': [], 'guards': [], 'branch': None}
+
+
+def _cached_step(image, state, instruction, pc, resolver=None):
+    kind = instruction[0]
+    if kind == 'adrp':
+        _, rd, word = instruction
+        _cached_write(state, rd, ('addr', adrp_page(pc, word)))
+        return
+    if kind in ('add', 'sub'):
+        _, rd, rn, imm = instruction
+        if kind == 'sub':
+            imm = -imm
+        if rn == 31:
+            base = ('sp', state['sp'])
+        else:
+            base = state['regs'][rn]
+        if base and base[0] == 'sp':
+            result = ('sp', base[1] + imm)
+            if rd == 31:
+                state['sp'] = result[1]
+            else:
+                state['regs'][rd] = result
+        elif base and base[0] == 'addr':
+            if rd == 31:
+                raise RuntimeError('SP writeback from non-stack base in cached callback wrapper')
+            state['regs'][rd] = ('addr', base[1] + imm)
+        else:
+            if rd == 31:
+                raise RuntimeError('Unknown stack update in cached callback wrapper')
+            state['regs'][rd] = ('unknown',)
+        return
+    if kind == 'mov':
+        _, rd, rm = instruction
+        _cached_write(state, rd, _cached_read(state, rm))
+        return
+    if kind == 'pair':
+        _, operation, mode, imm, rn, rt, rt2 = instruction
+        base = _cached_base(state, rn)
+        if mode == 3:
+            effective = _cached_address(base, imm)
+            writeback = effective
+        elif mode == 2:
+            effective = _cached_address(base, imm)
+            writeback = None
+        else:
+            effective = _cached_address(base, 0)
+            writeback = _cached_address(base, imm)
+        if effective[0] == 'sp':
+            first_key, second_key = effective, ('sp', effective[1] + 8)
+        else:
+            first_key, second_key = effective, ('mem', effective[1] + 8)
+        if operation == 'store':
+            state['memory'][first_key] = _cached_read(state, rt)
+            state['memory'][second_key] = _cached_read(state, rt2)
+        else:
+            _cached_write(state, rt, state['memory'].get(first_key, ('unknown',)))
+            _cached_write(state, rt2, state['memory'].get(second_key, ('unknown',)))
+        if writeback is not None:
+            if rn == 31:
+                state['sp'] = writeback[1]
+            else:
+                state['regs'][rn] = writeback
+        return
+    if kind in ('ldr', 'str'):
+        _, rt, rn, imm = instruction
+        base = _cached_base(state, rn)
+        key = _cached_address(base, imm)
+        if kind == 'ldr':
+            if key[0] == 'mem' and writable_slot(image, key[1]):
+                value = ('slot', key[1])
+                state['slots'].append((key[1], rt, pc))
+            elif key[0] == 'sp':
+                value = state['memory'].get(key, ('unknown',))
+            else:
+                value = ('load', key)
+            _cached_write(state, rt, value)
+        else:
+            value = _cached_read(state, rt)
+            if key[0] == 'mem':
+                if not writable_slot(image, key[1]):
+                    raise RuntimeError('Cached callback wrapper writes outside writable data')
+                state['stores'].append((key[1], value, pc))
+            else:
+                state['memory'][key] = value
+        return
+    if kind == 'bl':
+        offset = instruction[1]
+        target = pc + offset
+        require(target in image.function_set, 'Cached callback wrapper call is not a function entry')
+        if resolver is not None:
+            require(target == resolver, 'Cached callback wrapper calls an unexpected resolver')
+        argument = _cached_read(state, 0)
+        require(argument[0] == 'addr', 'Cached callback resolver argument is not a literal address')
+        try:
+            image.file(argument[1], 1)
+        except RuntimeError as error:
+            raise RuntimeError('Cached callback resolver argument is outside mapped data') from error
+        state['bls'].append(target)
+        for register in range(1, 19):
+            state['regs'][register] = ('clobber',)
+        state['regs'][0] = ('resolved',)
+        state['regs'][30] = ('clobber', 'lr')
+        return
+    if kind == 'cbnz':
+        state['guards'].append((instruction[1], _cached_read(state, instruction[1])))
+        return
+    if kind == 'br':
+        state['branch'] = instruction[1]
+        return
+    raise RuntimeError('Unsupported instruction in cached callback wrapper')
+
+
+def _cached_run(image, decoded, indices, address, resolver=None):
+    state = _cached_initial_state()
+    for index in indices:
+        instruction = decoded[index][1]
+        pc = address + index * 4
+        _cached_step(image, state, instruction, pc, resolver)
+        if instruction[0] == 'br':
+            break
+    return state
+
+
+def cached_callback_slot(image, address, arguments=0, resolver=None):
+    require(0 <= arguments <= 4, 'Unsupported cached callback argument count')
     body = image.body(address)
-    require(rule.get('abi') in (None, 'callback'), 'Unsupported function ABI check')
+    require(len(body) >= 32 and len(body) % 4 == 0, 'Truncated cached callback wrapper')
+    decoded = [(address + offset, _cached_instruction(word))
+               for offset, (word,) in zip(range(0, len(body), 4), struct.iter_unpack('<I', body))]
+    branches = [index for index, (_, ins) in enumerate(decoded) if ins[0] in ('b', 'cbnz', 'br')]
+    require(len(branches) == 2 and branches[-1] == len(decoded) - 1 and
+            decoded[-1][1][0] == 'br' and decoded[branches[0]][1][0] == 'cbnz',
+            'Unexpected control flow in cached callback wrapper')
+    conditional = branches[0]
+    _, condition_register, displacement = decoded[conditional][1]
+    target_pc = decoded[conditional][0] + displacement
+    merge = (target_pc - address) // 4
+    require(target_pc == address + merge * 4 and conditional + 1 < merge < len(decoded) - 1,
+            'Cached callback resolver block is not a straight-line skip')
+    for _, ins in decoded[conditional + 1:merge]:
+        require(ins[0] not in ('b', 'cbnz', 'br'), 'Unexpected branch inside cached callback resolver block')
+
+    taken_indices = list(range(0, conditional + 1)) + list(range(merge, len(decoded)))
+    full_indices = list(range(0, len(decoded)))
+    taken = _cached_run(image, decoded, taken_indices, address, resolver)
+    full = _cached_run(image, decoded, full_indices, address, resolver)
+    require(len(taken['slots']) == 1 and len(full['slots']) == 1 and
+            taken['slots'][0][0] == full['slots'][0][0],
+            'Cached callback slot load was not unique')
+    slot = taken['slots'][0][0]
+    require(taken['slots'][0][1:] == full['slots'][0][1:] and
+            condition_register != 31 and
+            taken['guards'] == [(condition_register, ('slot', slot))] and
+            full['guards'] == [(condition_register, ('slot', slot))],
+            'Cached callback guard does not test the loaded callback')
+    require(not taken['stores'] and not taken['bls'], 'Cached callback cache-hit path resolves or writes the slot')
+    require(len(full['bls']) == 1, 'Cached callback does not have one resolver call')
+    require(len(full['stores']) == 1 and full['stores'][0][0] == slot and
+            full['stores'][0][1] == ('resolved',),
+            'Cached callback does not cache the resolver result in its slot')
+    require(taken['branch'] is not None and full['branch'] is not None, 'Missing tail branch in cached callback wrapper')
+    require(taken['branch'] != 31 and full['branch'] != 31 and taken['branch'] == full['branch'],
+            'Cached callback tail branch differs between paths')
+    require(taken['regs'][taken['branch']] == ('slot', slot),
+            'Cached callback tail branch does not use the cached slot value')
+    require(full['regs'][full['branch']] == ('resolved',),
+            'Cached callback tail branch does not use the resolver result')
+    for state in (taken, full):
+        require(state['sp'] == 0, 'Cached callback wrapper does not restore the stack')
+        for register in range(arguments):
+            require(state['regs'][register] == ('arg', register),
+                    'Cached callback wrapper does not preserve an argument register')
+        for register in range(19, 31):
+            require(state['regs'][register] == ('initial', register),
+                    'Cached callback wrapper does not preserve a callee-saved register')
+    return slot
+
+
+def _clear_typed_registers(registers, register):
+    for mapping in registers:
+        mapping.pop(register, None)
+
+
+def typed_static_chains(image, address):
+    """Follow IL2CPP type-slot -> static-fields -> member load sequences."""
+    body = image.body(address)
+    address_register, class_register, static_register = {}, {}, {}
+    chains = []
+    for offset in range(0, len(body), 4):
+        word, = struct.unpack_from('<I', body, offset)
+        pc = address + offset
+        if is_adrp(word):
+            register = word & 31
+            value = adrp_page(pc, word)
+            _clear_typed_registers((class_register, static_register), register)
+            address_register[register] = value
+            continue
+        if (word & 0xff800000) in (0x91000000, 0xd1000000):
+            register, base = word & 31, (word >> 5) & 31
+            delta = (word >> 10) & 4095
+            if word & (1 << 22):
+                delta <<= 12
+            if word & 0xff800000 == 0xd1000000:
+                delta = -delta
+            if base in address_register or base in class_register or base in static_register:
+                if base in address_register:
+                    value = ('addr', address_register[base] + delta)
+                elif base in class_register:
+                    value = ('class', class_register[base])
+                else:
+                    value = ('static', static_register[base])
+                _clear_typed_registers((class_register, static_register), register)
+                if value[0] == 'addr':
+                    address_register[register] = value[1]
+                else:
+                    address_register.pop(register, None)
+                    (class_register if value[0] == 'class' else static_register)[register] = value[1]
+            else:
+                address_register.pop(register, None)
+                _clear_typed_registers((class_register, static_register), register)
+            continue
+        if (word & 0xffe0ffe0) == 0xaa0003e0:
+            destination, source = word & 31, (word >> 16) & 31
+            address_register.pop(destination, None)
+            _clear_typed_registers((class_register, static_register), destination)
+            if source in address_register:
+                address_register[destination] = address_register[source]
+            elif source in class_register:
+                class_register[destination] = class_register[source]
+            elif source in static_register:
+                static_register[destination] = static_register[source]
+            continue
+        if (word & 0xffc00000) == 0xf9400000:
+            destination, base = word & 31, (word >> 5) & 31
+            displacement = ((word >> 10) & 4095) * 8
+            base_address = address_register.get(base)
+            base_class = class_register.get(base)
+            base_static = static_register.get(base)
+            address_register.pop(destination, None)
+            _clear_typed_registers((class_register, static_register), destination)
+            slot = None if base_address is None else base_address + displacement
+            if slot is not None and writable_slot(image, slot):
+                class_register[destination] = slot
+            elif base_class is not None:
+                static_register[destination] = (base_class, displacement)
+            elif base_static is not None:
+                origin, static_offset = base_static
+                chains.append((origin, static_offset, displacement, pc))
+            continue
+        if (word & 0xffc00000) == 0xb9400000:
+            destination = word & 31
+            address_register.pop(destination, None)
+            _clear_typed_registers((class_register, static_register), destination)
+            continue
+        if (word & 0xffc00000) in (0x39400000, 0x79400000):
+            destination = word & 31
+            address_register.pop(destination, None)
+            _clear_typed_registers((class_register, static_register), destination)
+            continue
+        if (word & 0xffc00000) in (0xb9000000, 0x39000000, 0x79000000):
+            continue
+        if word >> 30 == 2 and (word >> 27) & 7 == 5 and not (word >> 26) & 1:
+            if (word >> 22) & 1:
+                destination, destination2 = word & 31, (word >> 10) & 31
+                address_register.pop(destination, None)
+                address_register.pop(destination2, None)
+                _clear_typed_registers((class_register, static_register), destination)
+                _clear_typed_registers((class_register, static_register), destination2)
+            continue
+        if (word & 0xfc000000) == 0x94000000:
+            for register in range(19):
+                address_register.pop(register, None)
+                _clear_typed_registers((class_register, static_register), register)
+            address_register.pop(30, None)
+            _clear_typed_registers((class_register, static_register), 30)
+            continue
+        if (word & 0xffe00000) == 0x52800000 or (word & 0xffe00000) == 0x72800000:
+            destination = word & 31
+            address_register.pop(destination, None)
+            _clear_typed_registers((class_register, static_register), destination)
+            continue
+        if (word & 0xff000000) in (0xb4000000, 0xb5000000, 0x34000000, 0x35000000):
+            continue
+        if (word & 0x7f000000) in (0x36000000, 0x37000000):
+            continue
+        # Any unrecognized instruction could rebind registers; stop trusting provenance.
+        address_register.clear()
+        class_register.clear()
+        static_register.clear()
+    return chains
+
+
+def typed_static_value(image, address, selector):
+    chains = typed_static_chains(image, address)
+    index = {'slot': 0, 'static': 1, 'member': 2}[selector]
+    require(chains, 'Typed static access chain was not found')
+    values = [chain[index] for chain in chains]
+    return unique(values, 'Typed static ' + selector)
+
+def verify_function(image, address, rule, functions=None):
+    body = image.body(address)
+    require(rule.get('abi') in (None, 'callback', 'cached-callback'),
+            'Unsupported function ABI check')
     if 'verify' in rule:
         require(len(instruction_sites(body, rule['verify'])) == 1,
                 'method found, but required instructions changed')
     if rule.get('abi') == 'callback':
         callback_slot(image, address, rule.get('arguments', 0))
-    # Existing contracts can still request an explicit entry signature.
-    if 'pattern' in rule and 'method' in rule:
-        pattern, mask = rule_bytes(rule)
-        offset = rule.get('offset', 0)
-        require(matches(body[offset:offset + len(pattern)], pattern, mask),
-                'method found, but legacy entry signature changed')
+    elif rule.get('abi') == 'cached-callback':
+        cached_callback_slot(image, address, rule.get('arguments', 0), resolver_for(rule, functions))
 
 
 def _native_candidate_ok(image, body, address, site_offset, rule):
@@ -463,12 +1022,6 @@ def _native_candidate_ok(image, body, address, site_offset, rule):
                     and direct_call_target(body, address, start) == target):
                 break
         else:
-            return False
-    same = rule.get('same_target')
-    if same is not None:
-        require(len(same) >= 2, 'same_target requires at least two offsets')
-        targets = [branch_target(body, address, site_offset + at) for at in same]
-        if any(t is None or t not in image.function_set for t in targets) or len(set(targets)) != 1:
             return False
     distinct = rule.get('distinct_targets')
     if distinct is not None:
@@ -512,14 +1065,17 @@ def resolve_functions(image, metadata, rules):
                 errors.append(f'{name}: {error}')
                 continue
             modules.setdefault(rule['module'], []).append((name, rule, token))
-        elif 'from_function' in rule:
+        elif 'from_function' in rule or 'thunk_of' in rule:
+            if 'from_function' in rule and 'thunk_of' in rule:
+                errors.append(f'{name}: cannot combine from_function and thunk_of')
+                continue
             dependent[name] = rule
         else:
             try:
                 pattern, mask = rule_bytes(rule)
                 _, count, start = image.sections['__TEXT', '__text']
                 positions = list(scan(image.data, pattern, mask, start, start + count))
-                filtered = any(k in rule for k in ('same_target', 'distinct_targets', 'target_verify', 'call_prefixes'))
+                filtered = any(k in rule for k in ('distinct_targets', 'target_verify', 'call_prefixes'))
                 if rule.get('function_start') or filtered:
                     matched = []
                     for pos in positions:
@@ -546,7 +1102,7 @@ def resolve_functions(image, metadata, rules):
                 errors.append(f'{name}: {error}')
     for module, members in modules.items():
         try:
-            require(any('registration_anchor' in rule or 'pattern' in rule for _, rule, _ in members),
+            require(any('registration_anchor' in rule for _, rule, _ in members),
                     'At least one independent registration anchor is required')
             needle = b'\0' + module.encode() + b'\0'
             strings = [vm + pos + 1 - start for _, vm, _, start, size in image.segments
@@ -569,16 +1125,22 @@ def resolve_functions(image, metadata, rules):
                 if ref + delta < 0 or ref + delta + 8 > len(image.data):
                     continue
                 pointer = struct.unpack_from('<Q', image.data, ref + delta)[0] & 0xfffffffff
-                for bias in (-1, -2):
+                biases = ((metadata.module_bias,) if hasattr(metadata, 'module_bias')
+                          else (-1, -2))
+                for bias in biases:
                     found = {}
                     try:
                         for name, rule, token in members:
                             entry = image.file(pointer + (token + bias) * 8, 8)
                             address = struct.unpack_from('<Q', image.data, entry)[0] & 0xfffffffff
                             body = image.body(address)
-                            anchor = rule.get('registration_anchor', rule if 'pattern' in rule else None)
+                            anchor = rule.get('registration_anchor')
                             if anchor is not None and anchor.get('abi') == 'callback':
                                 callback_slot(image, address, anchor.get('arguments', 0))
+                            elif anchor is not None and anchor.get('abi') == 'cached-callback':
+                                cached_callback_slot(image, address,
+                                                     anchor.get('arguments', rule.get('arguments', 0)),
+                                                     resolver_for(anchor, resolved, rule.get('resolver')))
                             elif anchor is not None and len(instruction_sites(body, anchor)) != 1:
                                 break
                             found[name] = address
@@ -591,27 +1153,39 @@ def resolve_functions(image, metadata, rules):
         except RuntimeError as error:
             errors.append(f'{module} method table: {error}')
     for name, rule in dependent.items():
-        parent_name = rule['from_function']
+        parent_name = rule.get('from_function', rule.get('thunk_of'))
         if parent_name not in resolved:
             errors.append(f'{name}: base function {parent_name} was not resolved')
             continue
         try:
             parent = resolved[parent_name]
-            body = image.body(parent)
-            if 'pattern' in rule:
-                pos = unique(scan(body, *rule_bytes(rule)), name)
+            if 'thunk_of' in rule:
+                # A thunk is a single-instruction function holding only `B parent`.
+                thunks = []
+                for function in image.functions:
+                    if function == parent or not image.code(function):
+                        continue
+                    body = image.body(function)
+                    if (len(body) == 4 and struct.unpack('<I', body)[0] & 0xfc000000 == 0x14000000 and
+                            branch_target(body, function, 0) == parent):
+                        thunks.append(function)
+                target = unique(thunks, name)
             else:
-                require(parent_name in matched_sites, f'{name}: base function has no verified instruction site')
-                pos = matched_sites[parent_name]
-            target = branch_target(body, parent, pos + rule.get('call_at', 0))
-            require(target is not None, f'{name}: expected direct branch target')
-            image.body(target)
+                body = image.body(parent)
+                if 'pattern' in rule:
+                    pos = unique(scan(body, *rule_bytes(rule)), name)
+                else:
+                    require(parent_name in matched_sites, f'{name}: base function has no verified instruction site')
+                    pos = matched_sites[parent_name]
+                target = branch_target(body, parent, pos + rule.get('call_at', 0))
+                require(target is not None, f'{name}: expected direct branch target')
+                image.body(target)
             resolved[name] = target
         except RuntimeError as error:
             errors.append(f'{name}: {error}')
     for name, address in resolved.items():
         try:
-            verify_function(image, address, rules[name])
+            verify_function(image, address, rules[name], resolved)
         except RuntimeError as error:
             errors.append(f'{name} validation: {error}')
     if errors:
@@ -639,7 +1213,7 @@ def static_load_offsets(body, result_register=None, dereference=False):
     """Locate slot -> static storage -> member loads in a resolved ZZZ function."""
     for offset in range(0, len(body) - 19, 4):
         page, add, storage, member, load = struct.unpack_from('<5I', body, offset)
-        if (page & 0x9f000000 != 0x90000000 or add & 0xffc00000 != 0x91000000 or
+        if (not is_adrp(page) or add & 0xffc00000 != 0x91000000 or
                 storage & 0xffc00000 != 0xf9400000 or 31 in (page & 31, add & 31, storage & 31) or
                 page & 31 != (add >> 5) & 31 or add & 31 != (storage >> 5) & 31):
             continue
@@ -685,9 +1259,9 @@ def decode(image, address, kind):
         kind = 'mov32' if first & 0xffe00000 == 0x52800000 else 'add-load'
     if kind in ('adrp-add', 'adrp-add-load'):
         a, b, *remaining = words(3 if kind == 'adrp-add-load' else 2)
-        require(a & 0x9f000000 == 0x90000000 and b & 0xffc00000 == 0x91000000 and
+        require(is_adrp(a) and b & 0xffc00000 == 0x91000000 and
                 31 not in (a & 31, b & 31) and (a & 31) == ((b >> 5) & 31), 'Invalid ADRP/ADD register chain')
-        value = ((address & ~4095) + signed(((a >> 5) & 0x7ffff) * 4 + ((a >> 29) & 3), 21) * 4096 + ((b >> 10) & 4095))
+        value = adrp_page(address, a) + ((b >> 10) & 4095)
         if kind == 'adrp-add-load':
             c = remaining[0]
             require(c & 0xffc00000 == 0xf9400000 and ((c >> 5) & 31) == (b & 31), 'Invalid global load chain')
@@ -720,28 +1294,26 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
     require(contract['schema_version'] == 1 and contract['bundle_id'] == template['bundle_id'], 'Invalid signature contract')
     for group in ('addresses', 'fields'):
         missing = template['bridge'][group].keys() - contract[group].keys()
-        if group == 'addresses' and template['bridge']['backend'] == 'unity-input-system-v1':
-            missing.discard('ReadVector2')  # The resolver disables this optional diagnostic.
         require(not missing, f'No signature rule for template {group}: {", ".join(sorted(missing))}')
     image = Image(binary)
-    require(contract.get('metadata', 'zzz') in ('zzz', 'none'), 'Unsupported metadata resolution mode')
-    metadata = Metadata(metadata_bytes) if contract.get('metadata', 'zzz') == 'zzz' else None
+    mode = contract.get('metadata', 'zzz')
+    require(mode in ('zzz', 'none', 'endfield', 'hsr'), 'Unsupported metadata resolution mode')
+    metadata = (EndfieldMetadata(metadata_bytes) if mode == 'endfield'
+                else Metadata(metadata_bytes) if mode == 'zzz' else None)
     patch_rules = contract['patches']
     patch_functions = {patch_rules[edit['name']]['function'] for edit in template['patches']
                        if edit['name'] in patch_rules}
     function_rules = {name: rule for name, rule in contract['functions'].items()
                       if not rule.get('test_only') or (template.get('test_only') and name in patch_functions)}
     framework_hash = hashlib.sha256(binary).hexdigest()
-    managed = contract.get('managed')
-    if managed and framework_hash != managed['legacy_sha256']:
-        patch_rules = {**patch_rules, **managed['patches']}
+    if mode == 'hsr':
+        # Resolve only what this template uses; HSR names come from its encrypted tables.
         needed = set(contract['addresses'].values())
         needed.update(rule['function'] for rule in contract['extract'].values())
         for patch in template['patches']:
             rule = patch_rules[patch['name']]
             needed.update(rule[key] for key in ('function', 'calls', 'call_to') if key in rule)
-        function_rules = {name: rule for name, rule in {**function_rules, **managed['functions']}.items()
-                          if name in needed}
+        function_rules = {name: rule for name, rule in function_rules.items() if name in needed}
         wanted = {}
         for rule in function_rules.values():
             if 'method' in rule:
@@ -749,14 +1321,19 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
                 names.add(rule['method'])
                 if 'shares_callback_with' in rule:
                     names.add(rule['shares_callback_with'])
-        metadata = HsrMethods(image, metadata_bytes, managed, wanted)
+        metadata = HsrMethods(image, metadata_bytes, contract, wanted)
     functions = resolve_functions(image, metadata, function_rules)
     values, evidence, errors = {}, {}, []
     for name, rule in contract['extract'].items():
         try:
             at = functions[rule['function']]
             if rule['kind'] == 'callback-slot':
-                value = callback_slot(image, at, rule['arguments'])
+                if rule.get('abi') == 'cached-callback':
+                    value = cached_callback_slot(image, at, rule['arguments'], resolver_for(rule, functions))
+                else:
+                    value = callback_slot(image, at, rule['arguments'])
+            elif rule['kind'] == 'typed-static':
+                value = typed_static_value(image, at, rule['select'])
             else:
                 body = image.body(at)
                 if rule.get('static_load'):
@@ -781,15 +1358,25 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
     suffix = '-platform-pc-settings-test' if template.get('test_only') else ''
     result.update(id=f'{template["bundle_id"]}-{version}{suffix}', version=version,
                   original_sha256=framework_hash)
+    writable_names = {'Statics', 'InputSystemType', 'KeyboardType', 'MouseType', 'CameraManagerType'}
     for name, source in contract['addresses'].items():
-        value = functions[source] if source in functions else values[source]
-        if name == 'Statics' or name.endswith('Slot'):
-            require(any(segment == '__DATA' and vm <= value and value + 8 <= vm + size
-                        for segment, vm, size, _, _ in image.segments), f'{name} is outside writable data')
+        if source is None:
+            value = 0
+        else:
+            require(source in functions or source in values,
+                    f'{name}: signature source {source} was not resolved')
+            value = functions[source] if source in functions else values[source]
+        if value == 0:
+            pass
+        elif name in writable_names or name.endswith('Slot'):
+            require(writable_slot(image, value), f'{name} is misaligned or outside writable data')
+        elif name == 'CameraStaticOffset':
+            require(value > 0, f'{name} must be a positive offset')
         else:
             require(image.code(value), f'{name} is outside executable code')
         result['bridge']['addresses'][name] = hex(value)
     for name, source in contract['fields'].items():
+        require(source in values, f'{name}: signature source {source} was not resolved')
         result['bridge']['fields'][name] = hex(values[source])
     errors = []
     for patch in result['patches']:
@@ -832,10 +1419,8 @@ def resolve_profile(binary, metadata_bytes, template, contract, version):
             errors.append(f'{patch["name"]}: {error}')
     if errors:
         raise RuntimeError('Patch instruction checks failed:\n' + '\n'.join(f'- {error}' for error in errors))
-    if template['bridge']['backend'] == 'unity-input-system-v1':
-        result['bridge']['addresses']['ReadVector2'] = '0x0'
     result['resolution'] = {'contract': contract['id'],
-                            'contract_sha256': hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest(),
+                            'contract_sha256': contract_sha256(contract),
                             'metadata_sha256': hashlib.sha256(metadata_bytes).hexdigest(),
                             'functions': {k: hex(v) for k, v in functions.items()}, 'extractions': evidence,
                             'runtime_validated': False}

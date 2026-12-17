@@ -11,8 +11,6 @@ static uint8_t legacyKeys[14];
 static uint8_t heldKeys[512], pendingKeyDown[512], pendingKeyUp[512], frameKeyDown[512], frameKeyUp[512];
 static BOOL (*legacyKeyOriginal[3])(int);
 static BOOL (*legacyAnyOriginal[2])(void);
-static unsigned legacyKeyWrites, legacyKeyReads, legacyMouseReads, legacyScrollReads, legacyAxisReads;
-static unsigned legacyPositiveKeys, legacyPositiveScrolls, legacyNamedAxes, legacyNonzeroAxes;
 static uint16_t legacyButtons, pendingDown, pendingUp, frameDown, frameUp;
 static float pendingX,pendingY,pendingScrollX,pendingScrollY,frameX,frameY,frameScrollX,frameScrollY;
 static int legacyFrame=-1;
@@ -48,21 +46,19 @@ static void legacyPoll(void) {
     frameX=pendingX; frameY=pendingY; frameScrollX=pendingScrollX; frameScrollY=pendingScrollY;
     pendingX=pendingY=pendingScrollX=pendingScrollY=0;
 }
+// kind: 0 held, 1 pressed this frame, 2 released this frame.
+static BOOL legacyButtonState(int button, unsigned kind) {
+    uint16_t bits=kind==0 ? legacyButtons : kind==1 ? frameDown : frameUp;
+    return GameLegacyButtons && button>=0 && button<5 && (bits & (1u<<button))!=0;
+}
 static BOOL legacyButton(int button, unsigned kind) {
-    legacyMouseReads++;
     legacyPoll();
-    BOOL value=NO;
-    if (GameLegacyButtons && button>=0 && button<5) {
-        uint16_t bits=kind==0 ? legacyButtons : kind==1 ? frameDown : frameUp;
-        value=(bits & (1u<<button))!=0;
-    }
-    return value || (legacyButtonOriginal[kind] && legacyButtonOriginal[kind](button));
+    return legacyButtonState(button,kind) || (legacyButtonOriginal[kind] && legacyButtonOriginal[kind](button));
 }
 static BOOL legacyHeld(int b) { return legacyButton(b,0); }
 static BOOL legacyDown(int b) { return legacyButton(b,1); }
 static BOOL legacyUp(int b) { return legacyButton(b,2); }
 static void legacyPosition(float *result) {
-    legacyMouseReads++;
     if (!legacyHasPosition && legacyPositionOriginal) { legacyPositionOriginal(result); return; }
     result[0]=mouseState.x; result[1]=mouseState.y; result[2]=0;
 }
@@ -70,12 +66,10 @@ static inline BOOL legacyCallerMatches(uintptr_t caller, uintptr_t offset) {
     return offset!=0 && caller==slide+offset;
 }
 static void legacyScrollForCaller(float *result, uintptr_t caller) {
-    legacyScrollReads++;
     legacyPoll();
     // UI expects notches; InControl gameplay expects its profile's wheel units.
     float divisor=legacyCallerMatches(caller,GameUIScrollReturn) ? GameLegacyScrollUnitsPerStep : 1;
     result[0]=frameScrollX/divisor; result[1]=frameScrollY/divisor;
-    if (frameScrollX!=0 || frameScrollY!=0) legacyPositiveScrolls++;
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wframe-address"
@@ -106,47 +100,29 @@ static BOOL legacyName(void *string, const char *name) {
     }
     return YES;
 }
-static float legacyAxis(void *name, unsigned raw, uintptr_t caller) {
-    legacyAxisReads++;
+static float legacyAxis(void *name, unsigned raw) {
     legacyPoll();
-    // Bounded configuration diagnostics; axis labels are not typed input.
-    static char seen[8][65];
-    static unsigned count;
-    if (output && name && count<8) {
-        int length=*(int *)((uint8_t *)name+16);
-        if (length>0 && length<=64) {
-            char label[65]={0};
-            const uint16_t *chars=(void *)((uint8_t *)name+20);
-            for (int i=0;i<length;i++) label[i]=chars[i]<128 ? (char)chars[i] : '?';
-            BOOL known=NO;
-            for (unsigned i=0;i<count;i++) if (!strcmp(seen[i],label)) known=YES;
-            if (!known) {
-                memcpy(seen[count++],label,(size_t)length+1);
-                fprintf(output,"Legacy axis label=%s caller=%llx\n",label,(unsigned long long)(caller-slide)); fflush(output);
-            }
-        }
-    }
     if (legacyName(name,"Mouse X") || legacyName(name,GameLegacyAxisXName)) {
-        legacyNamedAxes++; legacyNonzeroAxes+=frameX!=0; return frameX*.05f;
+        return frameX*.05f;
     }
     if (legacyName(name,"Mouse Y") || legacyName(name,GameLegacyAxisYName)) {
-        legacyNamedAxes++; legacyNonzeroAxes+=frameY!=0; return frameY*.05f;
+        return frameY*.05f;
     }
     if (legacyName(name,"Mouse ScrollWheel") || legacyName(name,GameLegacyAxisScrollName))
         return frameScrollY;
     return legacyAxisOriginal[raw] ? legacyAxisOriginal[raw](name) : 0;
 }
-static float legacyAxisSmooth(void *s) { return legacyAxis(s,0,(uintptr_t)__builtin_return_address(0)); }
-static float legacyAxisRaw(void *s) { return legacyAxis(s,1,(uintptr_t)__builtin_return_address(0)); }
+static float legacyAxisSmooth(void *s) { return legacyAxis(s,0); }
+static float legacyAxisRaw(void *s) { return legacyAxis(s,1); }
 
 static BOOL legacyReadKey(int code, unsigned kind) {
-    legacyKeyReads++;
     legacyPoll();
     const uint8_t *state=kind==0 ? heldKeys : kind==1 ? frameKeyDown : frameKeyUp;
-    BOOL value=code>=0 && code<512 && state[code];
-    if (value) legacyPositiveKeys++;
-    return value ||
-        (legacyKeyOriginal[kind] && legacyKeyOriginal[kind](code));
+    // Unity's KeyCode.Mouse0..Mouse4 (323..327) are mouse buttons, and game
+    // action helpers fall back to Input.GetKey/GetKeyDown/GetKeyUp for them
+    // when the Input System keyboard lookup has no entry.
+    BOOL value=(code>=0 && code<512 && state[code]) || (code>=323 && legacyButtonState(code-323,kind));
+    return value || (legacyKeyOriginal[kind] && legacyKeyOriginal[kind](code));
 }
 static BOOL legacyKeyHeld(int code) { return legacyReadKey(code,0); }
 static BOOL legacyKeyDown(int code) { return legacyReadKey(code,1); }
@@ -155,6 +131,7 @@ static BOOL legacyAny(unsigned kind) {
     legacyPoll();
     const uint8_t *state=kind ? frameKeyDown : heldKeys;
     for (unsigned i=0;i<512;i++) if (state[i]) return YES;
+    if (GameLegacyButtons && (kind ? frameDown : legacyButtons)) return YES;
     return legacyAnyOriginal[kind] && legacyAnyOriginal[kind]();
 }
 static BOOL legacyAnyHeld(void) { return legacyAny(0); }
@@ -205,7 +182,6 @@ static void legacySendKeyboard(void) {
         if (value==(legacyKeys[k/8]&mask)) continue;
         unsigned code=legacyKey(k);
         if (code && code<512) {
-            legacyKeyWrites++;
             heldKeys[code]=value!=0;
             if (value) pendingKeyDown[code]=1; else pendingKeyUp[code]=1;
         }
