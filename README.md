@@ -14,9 +14,7 @@ included or distributed.
 | Game | Profile | Backend | Status |
 | --- | --- | --- | --- |
 | Zenless Zone Zero 3.4.0 | [`zzz`](profiles/com.HoYoverse.Nap-3.4.0.json) | Unity Input System | Launch verified. Gameplay checks pending. |
-| Zenless Zone Zero 3.4.0 | [`zzz-test`](profiles/com.HoYoverse.Nap-3.4.0-platform-pc-settings-test.json) | Unity Input System | Test profile with the game's native graphics menu. PC graphics menu unavailable in testing. |
 | Honkai: Star Rail 4.7.0 | [`hsr`](profiles/com.HoYoverse.hkrpgoversea-4.7.0.json) | Unity legacy input / InControl | Static verification complete, gameplay verification pending |
-| Honkai: Star Rail 4.7.0 | [`hsr-test`](profiles/com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test.json) | Unity legacy input / InControl | Experimental PC app platform and graphics menu. Runtime checks pending. |
 | Arknights: Endfield 1.7.2 | [`endfield`](profiles/com.gryphline.endfield.ios-1.7.2.json) | Unity Input System + legacy input | Experimental test profile; static verification complete, runtime validation pending. Automatic detection with `--profile endfield`. |
 
 Test-only profiles require explicit selection and are excluded from automatic
@@ -24,9 +22,11 @@ app matching. Validation applies only to the listed binary versions. See
 [ZZZ analysis](docs/games/zzz.md) and [HSR analysis](docs/games/hsr.md) for details and
 remaining limitations.
 
-The [profile archive](profiles/archive/) contains ZZZ 3.3.0, ZZZ 3.3.1, HSR
-4.6.0 and Endfield 1.6.3, including their test variants. Existing profile IDs
-still work for older installations and restoration.
+The [profile archive](profiles/archive/) contains older builds and the experimental
+[`zzz-test`](profiles/archive/com.HoYoverse.Nap-3.4.0-platform-pc-settings-test.json)
+and [`hsr-test`](profiles/archive/com.HoYoverse.hkrpgoversea-4.7.0-platform-pc-settings-test.json)
+variants. These variants are excluded from routine profile updates. Existing
+aliases and profile IDs are available for explicit selection and restoration.
 
 ## Requirements
 
@@ -69,7 +69,7 @@ profiles and copy-ready apply commands:
 python3 patch.py profiles
 ~~~
 
-For example, apply the regular HSR profile or its experimental test profile:
+For example, apply the regular HSR profile or its archived test variant:
 
 ~~~sh
 python3 patch.py apply --profile hsr
