@@ -1,12 +1,4 @@
 // unity-legacy-v1 backend. Included by the common host after its state declarations.
-#ifndef GameLegacyButtons
-#define GameLegacyButtons 1
-#endif
-#ifndef GameLegacyAxisXName
-#define GameLegacyAxisXName "Mouse X"
-#define GameLegacyAxisYName "Mouse Y"
-#define GameLegacyAxisScrollName "Mouse ScrollWheel"
-#endif
 static uint8_t legacyKeys[14];
 static uint8_t heldKeys[512], pendingKeyDown[512], pendingKeyUp[512], frameKeyDown[512], frameKeyUp[512];
 static BOOL (*legacyKeyOriginal[3])(int);
@@ -144,7 +136,6 @@ static BOOL initializeLegacy(void) {
     void *replacements[]={(void *)legacyPosition,(void *)legacyScroll,(void *)legacyHeld,
         (void *)legacyDown,(void *)legacyUp,(void *)legacyAxisSmooth,(void *)legacyAxisRaw,
         (void *)legacyKeyHeld,(void *)legacyKeyDown,(void *)legacyKeyUp,(void *)legacyAnyHeld,(void *)legacyAnyDown};
-#ifdef GameResolveICall
     if (GameResolveICall) {
         // A populated wrapper proves Unity registered its internal calls.
         BOOL registered=NO;
@@ -166,7 +157,6 @@ static BOOL initializeLegacy(void) {
         void **slot=(void **)(slide+offsets[i]);
         if (!*slot) *slot=((void *(*)(const char *))(slide+GameResolveICall))(names[i]);
     }
-#endif
     for (unsigned i=0;i<12;i++) if (!*(void **)(slide+offsets[i])) return NO;
     legacyPositionOriginal=*(void **)(slide+GameMousePositionSlot);
     for (unsigned i=0;i<3;i++) legacyButtonOriginal[i]=*(void **)(slide+offsets[i+2]);
@@ -197,5 +187,4 @@ static void legacySendMouse(void) {
     pendingScrollX+=mouseState.sx/WheelUnitsPerStep*GameLegacyScrollUnitsPerStep;
     pendingScrollY+=mouseState.sy/WheelUnitsPerStep*GameLegacyScrollUnitsPerStep;
     legacyHasPosition=YES;
-    mouseState.dx=mouseState.dy=mouseState.sx=mouseState.sy=0;
 }

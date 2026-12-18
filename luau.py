@@ -42,9 +42,11 @@ def evicted(profile, scope, path):
     return not any(folder.glob('*.bytes')) or panel_entry(folder)[0] != path.name
 
 
-def baseline(path, saved):
+def baseline(path, saved, live=None):
     data = bytearray(path.read_bytes())
     actual = hashlib.sha256(data).hexdigest()
+    if live is not None:
+        live[path] = actual  # Recheck the on-disk version before replacing it.
     if saved:
         rule, record = saved
         if actual == record['patched']:
@@ -56,7 +58,7 @@ def baseline(path, saved):
     return data, actual
 
 
-def plans(app, profile, state):
+def plans(app, profile, state, *, live=None):
     saved = {path: (rule, record) for _, path, rule, record in saved_packs(app, profile, state)}
     discover = profile.get('luau_discovery')
     for scope in (('bundle', 'download') if discover else profile.get('luau', {})):
@@ -72,7 +74,7 @@ def plans(app, profile, state):
         if not discover and scope == 'download' and not target.exists() and target not in saved:
             continue
         require(target.is_file(), f'Missing Luau pack: {name}')
-        data, actual = baseline(target, saved.get(target))
+        data, actual = baseline(target, saved.get(target), live)
         if discover:
             require(len(data) == size and hashlib.md5(data).hexdigest() + '.bytes' == name,
                     'Luau pack does not match the manifest')
@@ -86,10 +88,10 @@ def plans(app, profile, state):
         yield scope, target, rule, data
 
 
-def stage(app, staged, temp, profile, state, restoring=False):
+def stage(app, staged, temp, profile, state, restoring=False, *, live=None):
     files, records = [], {}
     saved = list(saved_packs(app, profile, state))
-    active = [] if restoring else plans(app, profile, state)
+    active = [] if restoring else plans(app, profile, state, live=live)
     for scope, target, rule, data in active:
         for edit in rule['edits']:
             pos = int(edit['offset'], 16)
@@ -102,7 +104,7 @@ def stage(app, staged, temp, profile, state, restoring=False):
         records[scope] = dict(original=rule['sha256'], patched=hashlib.sha256(data).hexdigest(), rule=rule)
 
     for scope, target, rule, record in saved:
-        if any(target == live for _, live in files):
+        if any(target == path for _, path in files):
             continue
         if evicted(profile, scope, target):
             continue  # The game evicted this content-addressed pack.

@@ -1,13 +1,8 @@
 # Arknights: Endfield 1.7.2
 
-Experimental test profile `com.gryphline.endfield.ios-1.7.2` (alias `endfield`),
-bundle `com.gryphline.endfield.ios`, executable `Endfield`. Because the reviewed
-profile is test-only, select it explicitly with `--profile endfield`. That alias
-also attempts automatic resolution for an unknown Endfield build using
-`signatures/com.gryphline.endfield.ios.json`; exact versioned profile IDs stay
-strict. Generated automatic profiles are stored under `.local/profiles/`. The
-1.7.2 profile supersedes `com.gryphline.endfield.ios-1.6.3`, which now lives in
-`profiles/archive/`.
+Select the [test profile](../../profiles/com.gryphline.endfield.ios-1.7.2.json)
+explicitly with `--profile endfield`. The executable is `Endfield` in bundle
+`com.gryphline.endfield.ios`.
 
 Framework SHA-256:
 `eb5c92fa5f638e63d37295d08a0583f32d6c29d50172574de786160edcea806c`.
@@ -134,13 +129,9 @@ and checked against the profile.
 | Axis | `0xe8df1fc` | `0x156a6a50` |
 | AxisRaw | `0xe8df23c` | `0x156a6a58` |
 
-The Input System event backend remains paired with the legacy supplement
-(`legacy_input: true`). Legacy button injection is enabled
-(`legacy_buttons: true`) for callers of Unity's `GetMouseButton` family.
-`native_menu_buttons: true` preserves native UI click routing: uncaptured button
-events are returned to the host before the bridge updates or injects mouse
-state, while captured clicks are swallowed and injected into both the Input
-System Mouse payload and the legacy callback state.
+The [legacy supplement](../porting.md#legacy-supplement) mirrors captured
+clicks to the Input System and legacy callbacks. Uncaptured clicks and drags
+stay with the native UI.
 
 The captured click path also depends on legacy key getters. On this build,
 `Beyond.UI.BattleControllerInputController.CheckNormalAttackBtn` at
@@ -152,12 +143,9 @@ appears in `Beyond.Input.InputManager.GetKey`, `GetKeyDown` and `GetKeyUp`
 `InputBindingInfo._IsSourceKeyHeld` (`0xbd61a08`): when the keyboard map has no
 entry, including mouse button KeyCodes, they call legacy
 `Input.GetKey`/`GetKeyDown`/`GetKeyUp`. Those KeyCode overloads share the cached
-callbacks (`0x156a6a20`, `0x156a6a40`, `0x156a6a30`) with `GetKeyInt` and
-friends, so the bridge maps `KeyCode.Mouse0` through `KeyCode.Mouse4`
-(`323..327`) to the injected held/down/up mouse-button state when
-`legacy_buttons` is enabled. `Input.anyKey`/`anyKeyDown` likewise include the
-injected mouse buttons to match Unity semantics. This key-code mapping was added after captured clicks reached the bridge but did
-not trigger gameplay actions; physical gameplay-click confirmation on 1.7.2
+callbacks (`0x156a6a20`, `0x156a6a40`, `0x156a6a30`) with the integer
+getters. Captured clicks reached the bridge without triggering gameplay
+actions before the key mapping was added. Physical confirmation on 1.7.2
 remains pending.
 
 UI-specific scroll return addresses (`UIScrollReturn`, `ScrollWrapperReturn`)
@@ -171,38 +159,13 @@ maps those verified names to the bridge's X, Y and scroll roles.
 
 ## Automatic detection
 
-The signature contract covers the standard IL2CPP v29 metadata layout found in
-1.7.2 (92-byte type rows, 32-byte method rows, 40-byte image rows). It validates
-header and table bounds, contiguous type and image ranges, method declaring
-types, per-image method token RIDs and the image code-generation module bias of
-`-1` before resolving managed names. Module registrations must agree with the
-managed method table and all native anchors; ambiguous tables stop resolution.
-
-Native and managed checks combine independent evidence:
-
-- native masked prologues locate `ResolveICall`, `il2cpp_string_new_len` and the
-  cached-callback resolver helper, and a unique single-instruction branch thunk
-  locates the `NewString` entry;
-- legacy wrappers must match the cached-callback ABI: writable cached slot, guard
-  branch, literal-string resolver call to the verified helper, cache store,
-  preserved argument registers, restored stack/callee-saved registers and tail
-  branch through the cached or resolved pointer;
-- Input System field getters are checked by masked load instructions, while
-  type-reference slots, static-storage offsets and member offsets come from
-  verified class-slot -> static-fields -> member register chains and must agree
-  across InputSystem, Keyboard, Mouse and CameraManager;
-- the three framework edits are located inside their verified managed functions
-  using masked relocation, offset and branch operands. The first keyboard-support
-  return site is distinguished by its preceding branch sequence and verified
-  call target.
+The [Endfield contract](../signatures.md#endfield-contract) describes the
+metadata, cached callbacks, class references and patch-site checks.
 
 The same masked native, wrapper and patch rules were checked against the
 archived 1.6.3 framework, while the 1.7.2 full reconstruction compares every
 bridge address, field, byte edit and hash. Changed field offsets and moved cached
-slots are recovered by the resolver in tests. A different metadata version,
-layout, module table, wrapper instruction shape or patch sequence requires a
-contract update; missing or ambiguous evidence fails closed. The generated
-profile records `runtime_validated: false` and keeps physical validation pending.
+slots are recovered by the resolver in tests.
 
 ## Required runtime validation
 

@@ -15,12 +15,8 @@ static void setNativeKey(unsigned code, BOOL down) {
     if (code < sizeof(nativeKeys) * 8) setStateBit(nativeKeys, code, down);
 }
 
-static BOOL takeNativeKey(unsigned code) {
-    if (code >= sizeof(nativeKeys) * 8) return NO;
-    uint8_t mask = (uint8_t)(1u << (code % 8));
-    if (!(nativeKeys[code / 8] & mask)) return NO;
-    nativeKeys[code / 8] &= (uint8_t)~mask;
-    return YES;
+static BOOL isNativeKey(unsigned code) {
+    return code < sizeof(nativeKeys) * 8 && (nativeKeys[code / 8] & (1u << (code % 8))) != 0;
 }
 
 static void releaseInput(void) {
@@ -85,7 +81,11 @@ static id handleEvent(ZZZHostEvent *event) {
         unsigned code=event.keyCode, key=unityKey(code);
         // Keep macOS Command shortcuts available; clear held game keys first.
         if (flags & (1u<<20)) return forwardNativeEvent(event, type);
-        if (type==EventKeyUp && takeNativeKey(code)) return event;
+        // A held key belongs to its original native responder through repeats and keyUp.
+        if (isNativeKey(code)) {
+            if (type==EventKeyUp) { setNativeKey(code, NO); return event; }
+            if (type==EventKeyDown && event.isARepeat) return event;
+        }
         if (type==EventKeyDown) setNativeKey(code, NO);
         // Option+M toggles manual capture; Escape releases it.
         if (type==EventKeyDown && code==46 && (flags&(1u<<19))) {
@@ -141,7 +141,7 @@ static id handleEvent(ZZZHostEvent *event) {
             mouseState.sx=mouseState.sy=0;
             return nil;
         }
-        if (!sawScroll && (mouseState.sx!=0 || mouseState.sy!=0)) {
+        if (!sawScroll) {
             sawScroll=YES; note("Nonzero local scroll event received");
         }
     } else {

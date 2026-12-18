@@ -38,11 +38,7 @@ done
 xcrun clang $appkit tests/native-wheel.m -o build/test-native-wheel
 build/test-native-wheel
 
-# Event handler variants: Input System, legacy backend, native menu buttons, legacy supplement.
-for variant in "backend-0:-DGameLegacyBackend=0" "backend-1:-DGameLegacyBackend=1" \
-               "native-menu:-DGameNativeMenuButtons=1" \
-               "supplement:-DGameLegacySupplement=1 -DGameNativeMenuButtons=1"; do
-    name=${variant%%:*}
-    xcrun clang $appkit ${variant#*:} tests/event-handler.m -o build/test-event-handler-$name
-    build/test-event-handler-$name
+for native_menu in 0 1; do
+    xcrun clang $appkit -DGameNativeMenuButtons=$native_menu tests/event-handler.m -o build/test-event-handler-$native_menu
+    build/test-event-handler-$native_menu
 done

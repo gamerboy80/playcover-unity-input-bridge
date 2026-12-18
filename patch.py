@@ -18,7 +18,8 @@ from profiles import (AUTO_ALIASES, DEFAULT_PROFILE, PROFILE_ALIASES, NoMatching
 import bridge_registry
 import backups
 import luau
-from bridge_registry import LOAD_PATH
+from backups import digest, write_json
+from bridge_registry import LOAD_PATH, signature_directories
 from macho import has_dylib, executable_content
 
 ROOT = Path(__file__).resolve().parent
@@ -56,14 +57,6 @@ def local_directory(profile):
     return ROOT / '.local' / profile['id']
 
 
-def digest(path):
-    result = hashlib.sha256()
-    with path.open('rb') as f:
-        for block in iter(lambda: f.read(1024 * 1024), b''):
-            result.update(block)
-    return result.hexdigest()
-
-
 def original_framework(app, profile, local):
     binary = profile['framework_binary']
     return backups.read_original(app / binary, local / 'original' / binary, profile['original_sha256'])
@@ -78,10 +71,7 @@ def run(*args):
 
 
 def save_state(state, local):
-    state_path = local / 'state.json'
-    temporary = state_path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(state, indent=2) + '\n')
-    temporary.replace(state_path)
+    write_json(local / 'state.json', state)
 
 
 def replace_file(source, target):
@@ -95,12 +85,8 @@ def replace_file(source, target):
         temporary.unlink(missing_ok=True)
 
 
-def signature_directories(app):
-    return {path.relative_to(app) for path in app.rglob('_CodeSignature')
-            if path.is_dir() and not path.is_symlink()}
-
-
 def replace_signature(source, target):
+    require(not source.is_symlink() and not target.is_symlink(), 'Unexpected link in signature directory')
     target.mkdir(exist_ok=True)
     for file in source.iterdir():
         require(file.is_file(), 'Unexpected signature directory')
@@ -133,6 +119,11 @@ def signature_hashes(app):
 def clone_app(app, destination):
     # The clone keeps signing off the live app and uses APFS copy-on-write.
     run('/bin/cp', '-cR', str(app), str(destination))
+
+
+def sign_app(staged):
+    run('/usr/bin/codesign', '--force', '--sign', '-', '--preserve-metadata=entitlements', str(staged))
+    run('/usr/bin/codesign', '--verify', '--strict', str(staged))
 
 
 def closed(profile):
@@ -171,28 +162,44 @@ def begin_change(state, profile, local, planned):
     save_state(state, local)
 
 
+def check_framework_path(app, binary):
+    require((app / binary).resolve() == app.resolve() / binary, 'Unexpected link in framework path')
+
+
+def check_backup(backup, original, profile):
+    binary, _, main = app_paths(profile)
+    require(original.get(main), 'The saved original executable hash is missing.')
+    for relative, expected in original.items():
+        if relative == binary:
+            continue  # The framework is verified separately after reconstruction.
+        source = backup / relative
+        require(expected and source.is_file() and digest(source) == expected,
+                f'Original backup changed: the saved original file {relative} is missing or has changed.')
+    require(signature_hashes(backup) == signature_entries(original), 'Original backup signatures changed')
+
+
 def check_recoverable(app, state, profile, local):
-    """Validate the backup and live files, returning the original framework bytes."""
+    """Verify backups and record the live files that restore may replace."""
     binary, _, main = app_paths(profile)
     require(state.get('app') == str(app) and state.get('profile') == profile['id'],
             'The saved backup belongs to a different app or profile.')
     require(state.get('original', {}).get(binary) == profile['original_sha256'],
             'The saved original framework does not match this profile.')
+    live = {}
     for scope, path, _, record in luau.saved_packs(app, profile, state):
         if luau.evicted(profile, scope, path):
             continue
-        require(path.is_file() and digest(path) in (record['original'], record['patched']),
+        live[path] = digest(path) if path.is_file() else None
+        require(live[path] in (record['original'], record['patched']),
                 f'Cannot recover changed Luau pack: {path.name}')
-    for relative, expected in state['original'].items():
-        if relative == binary:
-            continue
-        source = local / 'original' / relative
-        require(expected and source.is_file() and digest(source) == expected, 'Original backup changed')
-    require(signature_hashes(local / 'original') == signature_entries(state['original']),
-            'Original backup signatures changed')
+    check_framework_path(app, binary)
+    check_backup(local / 'original', state['original'], profile)
     try:
-        # Validates the executable and signatures against the registered install states.
-        bridge_registry.load(app, profile['bundle_id'], profile['version'], main)
+        registry = bridge_registry.load(app, profile['bundle_id'], profile['version'], main, create=False)
+        if registry is None:
+            # Only a fully verified pre-registry install can establish a baseline.
+            require(state['status'] == 'installed', 'Missing registry for interrupted installation')
+            registry = check_installed(app, state, profile)
     except RuntimeError as error:
         if 'Unrecognized signature' in str(error):
             raise
@@ -202,12 +209,21 @@ def check_recoverable(app, state, profile, local):
         if relative == main or is_signature(relative):
             continue
         target = app / relative
-        actual = digest(target) if target.is_file() else None
+        actual = live[target] = digest(target) if target.is_file() else None
         known = list(state.get('recovery', {}).get(relative, []))
         known += [state['original'].get(relative), state.get('installed', {}).get(relative)]
         require(actual in known and (actual is not None or relative == LIBRARY),
                 f'Cannot recover {relative}: it does not match a recorded original or patched file. No files were changed.')
-    return original_framework(app, profile, local)
+    return original_framework(app, profile, local), registry, live
+
+
+def check_staging_inputs(live):
+    # The registry checks the executable and signatures separately at commit time.
+    for path, expected in live.items():
+        require(not path.is_symlink(), f'Unexpected link while staging: {path.name}')
+        unchanged = not path.exists() if expected is None else path.is_file() and digest(path) == expected
+        require(unchanged,
+                f'{path.name} changed while staging. No files were replaced.')
 
 
 def read_app_info(app):
@@ -219,69 +235,40 @@ def read_app_info(app):
         raise RuntimeError(f"Couldn't read game details from {info_path}: {error}") from error
 
 
-def patch_instructions(binary, profile):
+def patch_instructions(original, profile):
     patches = instruction_patches(profile)
-    before = bytes(binary)
+    before = memoryview(original)
+    binary = bytearray(original)
     for offset, expected, replacement in patches:
         require(before[offset:offset + len(expected)] == expected,
                 f'Unexpected instructions at {offset:#x}')
         binary[offset:offset + len(expected)] = replacement
+    require(len(binary) == len(before), 'Patch changed framework length')
+    # Compare untouched ranges without allocating framework-sized slices.
     cursor = 0
     for offset, expected, replacement in sorted(patches):
-        require(binary[cursor:offset] == before[cursor:offset], 'Unintended patch change')
+        require(binary.startswith(before[cursor:offset], cursor), 'Unintended patch change')
         require(binary[offset:offset + len(expected)] == replacement, 'Patch failed')
         cursor = offset + len(expected)
-    require(binary[cursor:] == before[cursor:], 'Unintended trailing change')
+    require(binary.startswith(before[cursor:], cursor), 'Unintended trailing change')
     return binary
-
-
-def restore_files(app, profile, local, original):
-    binary, framework, main = app_paths(profile)
-    backup = local / 'original'
-    registry = bridge_registry.load(app, profile['bundle_id'], profile['version'], main)
-    if registry.get('pending'):
-        bridge_registry.recover(registry, app)
-    backup_main = (backup / main).read_bytes()
-    restore_exact = (not bridge_registry.owners_in(backup_main) and
-                     set(signature_hashes(backup)) == set(registry['current']['signatures']))
-    with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
-        staged = Path(tmp) / app.name
-        clone_app(app, staged)
-        (staged / binary).write_bytes(original)
-        staged_main = staged / main
-        staged_main.write_bytes(backup_main if restore_exact else bridge_registry.compose(registry, {}))
-        shutil.copystat(app / main, staged_main)
-        (staged / LIBRARY).unlink(missing_ok=True)
-        resources, _ = luau.stage(app, staged, Path(tmp), profile, read_state(local / 'state.json'), restoring=True)
-        if restore_exact:
-            replace_all_signatures(backup, staged)
-        else:
-            replace_signature(backup / framework / '_CodeSignature', staged / framework / '_CodeSignature')
-            replace_signature(backup / '_CodeSignature', staged / '_CodeSignature')
-        # Plugin files may have been added or removed since the backup was signed.
-        run('/usr/bin/codesign', '--force', '--sign', '-', '--preserve-metadata=entitlements', str(staged))
-        run('/usr/bin/codesign', '--verify', '--strict', str(staged))
-        bridge_registry.begin(registry, {}, staged)
-        for source, target in resources:
-            replace_file(source, target)
-        replace_file(staged / binary, app / binary)
-        replace_file(staged / main, app / main)
-        (app / LIBRARY).unlink(missing_ok=True)
-        replace_all_signatures(staged, app)
-        bridge_registry.finish(registry, app)
 
 
 def check_installed(app, state, profile):
     require(state.get('profile', profile['id']) == profile['id'], 'Installation profile mismatch')
     require(state.get('original', {}).get(profile['framework_binary']) == profile['original_sha256'],
             'Profile does not match the recorded original framework')
-    require(state['app'] == str(app), 'Backup belongs to a different app')
-    _, _, main = app_paths(profile)
+    require(state.get('app') == str(app), 'Backup belongs to a different app')
+    binary, _, main = app_paths(profile)
+    installed = state.get('installed')
+    require(isinstance(installed, dict) and all(installed.get(p) for p in (main, binary, LIBRARY)),
+            'The installed file record is incomplete. Check the saved state before continuing.')
+    check_framework_path(app, binary)
     require((app / main).is_file() and os.access(app / main, os.X_OK),
             'The game executable is missing or cannot be run. Cannot confirm a working patch.')
 
     def files_match(skip_registered):
-        for relative, expected in state['installed'].items():
+        for relative, expected in installed.items():
             if skip_registered and (relative == main or is_signature(relative)):
                 continue
             require((app / relative).is_file() and digest(app / relative) == expected,
@@ -293,6 +280,7 @@ def check_installed(app, state, profile):
         if not registered:
             # Check every file before recording a registry baseline from the live app.
             files_match(skip_registered=False)
+            require(signature_hashes(app) == signature_entries(installed), 'Unrecognized signature resources were found.')
             registry = bridge_registry.load(app, profile['bundle_id'], profile['version'], main)
     except RuntimeError as error:
         if 'Unrecognized signature' in str(error):
@@ -311,6 +299,7 @@ def check_installed(app, state, profile):
     if registered:
         # The registry has already validated the executable and signatures.
         files_match(skip_registered=True)
+    return registry
 
 
 def original_executable(app, profile, state, local):
@@ -423,9 +412,7 @@ def resolve_app_profile(app, info, source):
     if path.exists():
         require(json.loads(path.read_text()) == profile, 'The saved automatic profile differs from this resolution. Keep it and its backups for inspection.')
     else:
-        temporary = path.with_suffix('.tmp')
-        temporary.write_text(json.dumps(profile, indent=2) + '\n')
-        temporary.replace(path)
+        write_json(path, profile)
     print(f'Found and verified the required input mappings for {source["game"]} {version}.')
     print('This build still needs a physical keyboard, mouse and menu check.')
     print(f'Saved profile: {profile["id"]}')
@@ -442,34 +429,34 @@ def app_template(info, requested=None):
     return max(candidates, key=lambda p: tuple(int(v) for v in re.findall(r'\d+', p['version'])))
 
 
-def stage_framework(directory, app, profile, local, original):
+def stage_framework(staged, profile, local, original):
     binary, framework_path, _ = app_paths(profile)
-    framework = directory / Path(framework_path).name
-    clone_app(app / framework_path, framework)
+    framework = staged / framework_path
+    check_framework_path(staged, binary)
     replace_signature(local / 'original' / framework_path / '_CodeSignature', framework / '_CodeSignature')
-    (framework / Path(binary).name).write_bytes(patch_instructions(bytearray(original), profile))
+    (staged / binary).write_bytes(patch_instructions(original, profile))
     run('/usr/bin/codesign', '--force', '--sign', '-', str(framework))
     run('/usr/bin/codesign', '--verify', '--strict', str(framework))
-    return framework
 
 
 def _apply_staged(app, state, profile, local, registry, original, status_message=None):
-    binary, framework_path, main = app_paths(profile)
+    binary, _, main = app_paths(profile)
     with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
         staged = Path(tmp) / app.name
         clone_app(app, staged)
-        resources, records = luau.stage(app, staged, Path(tmp), profile, state)
-        framework = stage_framework(Path(tmp), app, profile, local, original)
-        replace_file(framework / Path(binary).name, staged / binary)
-        replace_signature(framework / '_CodeSignature', staged / framework_path / '_CodeSignature')
+        current = state['installed'] or state['original']
+        live = {app / binary: current[binary], app / LIBRARY: current.get(LIBRARY)}
+        resources, records = luau.stage(app, staged, Path(tmp), profile, state, live=live)
+        stage_framework(staged, profile, local, original)
         staged_main = staged / main
         staged_main.write_bytes(bridge_registry.compose(registry, bridge_registry.OWNERS))
         shutil.copystat(app / main, staged_main)
         replace_file(ROOT / 'build' / profile['id'] / 'NativeInputBridge.dylib', staged / LIBRARY)
-        run('/usr/bin/codesign', '--force', '--sign', '-', '--preserve-metadata=entitlements', str(staged))
-        run('/usr/bin/codesign', '--verify', '--strict', str(staged))
+        sign_app(staged)
         planned = {binary: digest(staged / binary), main: digest(staged / main),
                    LIBRARY: digest(staged / LIBRARY), **signature_hashes(staged)}
+        check_framework_path(app, binary)
+        check_staging_inputs(live)
         backups.write_diff(local / 'original' / binary, original,
                            [app / binary, staged / binary], profile['original_sha256'])
         if records:
@@ -485,8 +472,10 @@ def _apply_staged(app, state, profile, local, registry, original, status_message
             replace_file(staged / main, app / main)
             replace_file(staged / LIBRARY, app / LIBRARY)
             replace_all_signatures(staged, app)
+            require(all(digest(app / path) == expected for path, expected in planned.items()),
+                    'Installed files differ from the staged patch.')
             state['profile'] = profile['id']
-            state['installed'] = {p: digest(app / p) for p in planned}
+            state['installed'] = planned
             state['status'] = 'installed'
             state.pop('recovery', None)
             save_state(state, local)
@@ -496,9 +485,13 @@ def _apply_staged(app, state, profile, local, registry, original, status_message
             raise
 
 
-def saved_original(app, profile, local, registry):
-    """Validate a backup kept from an earlier install; return its hashes and framework."""
-    binary, framework, main = app_paths(profile)
+def install_state(app, profile, original):
+    return {'profile': profile['id'], 'app': str(app), 'original': original, 'installed': {}, 'status': 'restored'}
+
+
+def saved_backup(app, profile, local, registry):
+    """Validate an earlier backup and carry over any installed Luau packs."""
+    binary, framework, _ = app_paths(profile)
     backup = local / 'original'
     state_path = local / 'state.json'
     require(state_path.is_file() and backup.is_dir(),
@@ -512,25 +505,21 @@ def saved_original(app, profile, local, registry):
     require(isinstance(original, dict) and original.get(binary) == profile['original_sha256'],
             'The saved original files do not match this profile.')
     framework_bytes = original_framework(app, profile, local)
-    require(original.get(main), 'The saved original executable hash is missing.')
     require((backup / framework / '_CodeSignature').is_dir() and (backup / '_CodeSignature').is_dir(),
             'The saved app signatures are missing. Keep this backup and inspect it before continuing.')
-    for relative, expected in original.items():
-        if relative == binary:
-            continue
-        require((backup / relative).is_file() and digest(backup / relative) == expected,
-                f'The saved original file {relative} is missing or has changed.')
-    require(signature_hashes(backup) == signature_entries(original),
-            'The saved original signatures have changed. No files were changed.')
+    check_backup(backup, original, profile)
     require(set(signature_hashes(app)) == set(registry['current']['signatures']),
             'The game signatures differ from the registered app state. No files were changed.')
-    return original, framework_bytes
+    state = install_state(app, profile, original)
+    if saved['status'] == 'installed' and saved.get('luau'):
+        state['luau'] = saved['luau']
+    return state, framework_bytes
 
 
 def new_backup(app, profile, local):
-    """Save the original framework diff, executable and signatures; return their hashes."""
+    """Save the original framework diff, executable and signatures."""
     binary, _, main = app_paths(profile)
-    framework_bytes = bytearray((app / binary).read_bytes())
+    framework_bytes = (app / binary).read_bytes()
     local.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.backup-', dir=local.parent) as tmp:
         saved = Path(tmp) / 'saved'
@@ -540,22 +529,20 @@ def new_backup(app, profile, local):
         shutil.copy2(app / main, backup / main)
         copy_all_signatures(app, backup)
         original = {binary: profile['original_sha256'], main: digest(backup / main), **signature_hashes(backup)}
-        save_state({'profile': profile['id'], 'app': str(app), 'original': original,
-                    'installed': {}, 'status': 'restored'}, saved)
+        state = install_state(app, profile, original)
+        save_state(state, saved)
         if local.exists():
             require(not any(local.iterdir()), 'The backup folder contains unrecognized files. No files were changed.')
             local.rmdir()
         saved.rename(local)
-    return original, framework_bytes
+    return state, framework_bytes
 
 
 def install(app, profile, local):
     binary, _, main = app_paths(profile)
     closed(profile)
     info = read_app_info(app)
-    require(info.get('CFBundleIdentifier') == profile['bundle_id'] and
-            info.get('CFBundleShortVersionString') == profile['version'] and
-            info.get('CFBundleExecutable') == main,
+    require(match_app(profile, info),
             f'This app does not match the selected {profile["game"]} {profile["version"]} profile.')
     require(os.access(app / main, os.X_OK),
             'The game app is missing its executable file permission. Reinstall the app in PlayCover, then try again.')
@@ -584,6 +571,7 @@ def install(app, profile, local):
             return
         restore(app, active_state, active_profile, active_local)
 
+    check_framework_path(app, binary)
     require(digest(app / binary) == profile['original_sha256'],
             'These game files do not match the selected profile. Restore the original game files or choose a profile for this exact version.')
     require(not (app / LIBRARY).exists(),
@@ -600,17 +588,12 @@ def install(app, profile, local):
 
     has_backup = (local / 'state.json').exists() or (local / 'original').exists()
     if has_backup:
-        original, framework_bytes = saved_original(app, profile, local, registry)
+        state, framework_bytes = saved_backup(app, profile, local, registry)
     build(profile)
     print('Using the saved backup of the original game files...' if has_backup
           else 'Saving a backup of the original game files...', flush=True)
     if not has_backup:
-        original, framework_bytes = new_backup(app, profile, local)
-    state = {'profile': profile['id'], 'app': str(app), 'original': original, 'installed': {}, 'status': 'restored'}
-    if has_backup:
-        saved = read_state(local / 'state.json')
-        if saved.get('status') == 'installed' and saved.get('luau'):
-            state['luau'] = saved['luau']
+        state, framework_bytes = new_backup(app, profile, local)
     _apply_staged(app, state, profile, local, registry, framework_bytes,
                   'Installing the bridge and checking the app signature...')
     print(f'Done. The input bridge is installed for {profile["game"]} {profile["version"]}.')
@@ -621,11 +604,45 @@ def restore(app, state, profile, local):
     closed(profile)
     require(state.get('status') in ('installed', 'prepared', 'restoring'),
             f'{profile_name(profile)} is not currently patched, so there is nothing to restore. Run status to check the active profile.')
-    original = check_recoverable(app, state, profile, local)
+    original, registry, live = check_recoverable(app, state, profile, local)
     state['status'] = 'restoring'
     save_state(state, local)
     print(f'Restoring the original {profile["game"]} files...', flush=True)
-    restore_files(app, profile, local, original)
+
+    binary, framework, main = app_paths(profile)
+    backup = local / 'original'
+    if registry.get('pending'):
+        bridge_registry.recover(registry, app)
+    backup_main = (backup / main).read_bytes()
+    restore_exact = (not bridge_registry.owners_in(backup_main) and
+                     set(signature_hashes(backup)) == set(registry['current']['signatures']))
+    with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
+        staged = Path(tmp) / app.name
+        clone_app(app, staged)
+        check_framework_path(staged, binary)
+        (staged / binary).write_bytes(original)
+        staged_main = staged / main
+        staged_main.write_bytes(backup_main if restore_exact else bridge_registry.compose(registry, {}))
+        shutil.copystat(app / main, staged_main)
+        (staged / LIBRARY).unlink(missing_ok=True)
+        resources, _ = luau.stage(app, staged, Path(tmp), profile, state, restoring=True)
+        if restore_exact:
+            replace_all_signatures(backup, staged)
+        else:
+            replace_signature(backup / framework / '_CodeSignature', staged / framework / '_CodeSignature')
+            replace_signature(backup / '_CodeSignature', staged / '_CodeSignature')
+        # Plugin files may have been added or removed since the backup was signed.
+        sign_app(staged)
+        check_framework_path(app, binary)
+        check_staging_inputs(live)
+        bridge_registry.begin(registry, {}, staged)
+        for source, target in resources:
+            replace_file(source, target)
+        replace_file(staged / binary, app / binary)
+        replace_file(staged / main, app / main)
+        (app / LIBRARY).unlink(missing_ok=True)
+        replace_all_signatures(staged, app)
+        bridge_registry.finish(registry, app)
     run('/usr/bin/codesign', '--verify', '--strict', str(app))
     state['status'] = 'restored'
     state.pop('recovery', None)
@@ -634,15 +651,10 @@ def restore(app, state, profile, local):
 
 
 def update(app, state, profile, local):
-    _, _, main = app_paths(profile)
     closed(profile)
     require(state.get('status') == 'installed',
             f'{profile_name(profile)} is not currently patched, so there is nothing to update. Run status to check the active profile.')
-    check_installed(app, state, profile)
-    registry = bridge_registry.load(app, profile['bundle_id'], profile['version'], main)
-    require(not registry.get('pending'), 'A bridge install was interrupted. Run restore before updating.')
-    require(bridge_registry.owners_in((app / main).read_bytes()),
-            'The input bridge load command is missing. Run restore before updating.')
+    registry = check_installed(app, state, profile)
     original = original_framework(app, profile, local)
     build(profile)
     print('Updating the bridge and checking the app signature...', flush=True)
@@ -650,9 +662,12 @@ def update(app, state, profile, local):
     print('Done. The input bridge is updated. Your original backup is unchanged.')
 
 
-def print_notes(profile, file=sys.stdout):
+def print_details(profile, app, local):
+    print(f'Profile ID: {profile["id"]}')
+    print(f'App location: {app}')
+    print(f'Backup location: {local}')
     for kind in ('keyboard_mouse', 'trackpad'):
-        print(f'{kind.replace("_", "/")} notes: {profile["validation"][kind]}', file=file)
+        print(f'{kind.replace("_", "/")} notes: {profile["validation"][kind]}')
 
 
 def print_status(state, profile, local, verbose=False):
@@ -674,10 +689,7 @@ def print_status(state, profile, local, verbose=False):
     elif state['status'] == 'prepared':
         print('Keep the backup. Check the game before trying to install again.')
     if verbose:
-        print(f'Profile ID: {profile["id"]}')
-        print(f'App location: {state["app"]}')
-        print(f'Backup location: {local}')
-        print_notes(profile)
+        print_details(profile, state['app'], local)
 
 
 def main():
@@ -758,16 +770,12 @@ def main():
             profile = active_profile
     if local is None:
         local = local_directory(profile)
-    if args.command != 'status' and not args.json:
+    if args.command != 'status':
         print(f'{profile["game"]} {profile["version"]}')
         if profile.get('test_only'):
             print('This is an experimental test profile; some game features may not work as expected.')
         if args.verbose:
-            print(f'Profile ID: {profile["id"]}')
-            print(f'App location: {app}')
-            print(f'Backup location: {local}')
-    if args.verbose and args.command != 'status':
-        print_notes(profile)
+            print_details(profile, app, local)
     if args.command == 'build':
         build(profile)
     elif args.command == 'install':

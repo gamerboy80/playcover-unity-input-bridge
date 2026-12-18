@@ -19,7 +19,7 @@ class RecoveryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
-        self.profile = copy.deepcopy(load_profile())
+        self.profile = load_profile()
         self.app, self.bridge = fixtures.PatchTests().fake_app(self.root, self.profile)
         self.local = self.root / '.local' / self.profile['id']
         for name in ('ROOT', 'closed', 'build', 'run'):
@@ -55,7 +55,10 @@ class RecoveryTests(unittest.TestCase):
             for _ in range(2):
                 module.update(self.app, self.state(), self.profile, self.local)
                 self.assertEqual([p.read_bytes() for p in (bundled, downloaded)], [b'!1234'] * 2)
-            downloaded.write_bytes(b'changed')
+            with patch.object(module, 'sign_app', side_effect=lambda _: downloaded.write_bytes(b'changed')):
+                with self.assertRaisesRegex(RuntimeError, 'changed while'):
+                    module.update(self.app, self.state(), self.profile, self.local)
+            self.assertEqual(downloaded.read_bytes(), b'changed')
             with self.assertRaisesRegex(RuntimeError, 'changed Luau'):
                 module.restore(self.app, self.state(), self.profile, self.local)
             self.assertEqual(bundled.read_bytes(), b'!1234')
@@ -265,6 +268,14 @@ class RecoveryTests(unittest.TestCase):
             module.resolve_app_profile(self.app, module.read_app_info(self.app), self.profile)
         self.assertEqual(resolve.call_args.args[0], original)
 
+    def test_framework_staging_rejects_link_to_live_binary(self):
+        staged = self.root / 'staged.app'
+        binary = self.profile['framework_binary']
+        (staged / binary).parent.mkdir(parents=True)
+        (staged / binary).symlink_to(self.app / binary)
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected link'):
+            module.stage_framework(staged, self.profile, self.local, (self.app / binary).read_bytes())
+
     def test_staging_failure_can_retry_with_saved_backup(self):
         with patch.object(module, 'stage_framework', side_effect=RuntimeError('signing failed')):
             with self.assertRaisesRegex(RuntimeError, 'signing failed'):
@@ -360,6 +371,87 @@ class RecoveryTests(unittest.TestCase):
             module.restore(self.app, self.state(), self.profile, self.local)
         self.assertEqual(module.digest(executable), before)
         self.assertTrue((self.app / '_CodeSignature/CodeResources').exists())
+
+    def test_missing_registry_requires_exact_install_before_migration(self):
+        self.install()
+        main = self.app / self.profile['executable']
+        registry = module.bridge_registry._root(self.app, self.profile['bundle_id'], self.profile['version'])
+        registry.rename(self.root / 'old-registry')
+        original = main.read_bytes()
+        changed = bytearray(original)
+        changed[600] ^= 1
+        main.write_bytes(changed)
+        with self.assertRaises(RuntimeError):
+            module.restore(self.app, self.state(), self.profile, self.local)
+        self.assertEqual(main.read_bytes(), changed)
+        self.assertFalse(registry.exists())
+        main.write_bytes(original)
+        module.restore(self.app, self.state(), self.profile, self.local)
+        self.assertEqual(self.state()['status'], 'restored')
+
+    def test_recovery_rechecks_pending_executable_before_adopting_it(self):
+        self.install()
+        main = self.profile['executable']
+        registry = module.bridge_registry.load(self.app, self.profile['bundle_id'], self.profile['version'], main)
+        staged = self.root / 'staged.app'
+        fixtures.shutil.copytree(self.app, staged)
+        module.bridge_registry.begin(registry, registry['owners'], staged)
+        record = Path(registry['root']) / 'state.json'
+        before = record.read_bytes()
+        (self.app / main).write_bytes(b'changed after validation')
+        with self.assertRaisesRegex(RuntimeError, 'changed during recovery'):
+            module.bridge_registry.recover(registry, self.app)
+        self.assertEqual(record.read_bytes(), before)
+
+    def test_update_rejects_missing_installed_hashes(self):
+        self.install()
+        for path in (module.LIBRARY, self.profile['framework_binary'], self.profile['executable']):
+            state = self.state()
+            del state['installed'][path]
+            with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, 'incomplete'):
+                module.update(self.app, state, self.profile, self.local)
+
+    def test_update_and_restore_preserve_changes_during_signing(self):
+        self.install()
+        state = self.state()
+        for operation, relative in ((module.update, self.profile['framework_binary']),
+                                    (module.restore, module.LIBRARY)):
+            path = self.app / relative
+            original = path.read_bytes()
+            with self.subTest(operation=operation.__name__), \
+                    patch.object(module, 'sign_app', side_effect=lambda _: path.write_bytes(b'changed')):
+                with self.assertRaisesRegex(RuntimeError, 'changed while'):
+                    operation(self.app, dict(state), self.profile, self.local)
+                self.assertEqual(path.read_bytes(), b'changed')
+            path.write_bytes(original)
+        module.restore(self.app, self.state(), self.profile, self.local)
+        self.assertEqual(self.state()['status'], 'restored')
+
+    def test_install_does_not_record_unplanned_bridge_contents(self):
+        replace = module.replace_file
+
+        def change_bridge(source, target):
+            replace(source, target)
+            if target == self.app / module.LIBRARY:
+                target.write_bytes(b'independent change')
+
+        with patch.object(module, 'replace_file', side_effect=change_bridge):
+            with self.assertRaises(RuntimeError):
+                self.install()
+        self.assertEqual(self.state()['status'], 'prepared')
+        self.assertEqual((self.app / module.LIBRARY).read_bytes(), b'independent change')
+
+    def test_restore_rejects_framework_link_before_staging(self):
+        self.install()
+        binary = self.app / self.profile['framework_binary']
+        other = self.root / 'other-framework'
+        binary.rename(other)
+        binary.symlink_to(other)
+        before = other.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'link'):
+            module.restore(self.app, self.state(), self.profile, self.local)
+        self.assertEqual(other.read_bytes(), before)
+        self.assertEqual(self.state()['status'], 'installed')
 
     def test_changed_live_signature_is_rejected(self):
         self.install()
@@ -514,7 +606,7 @@ class RecoveryTests(unittest.TestCase):
                 module.main()
 
     def test_bad_evidence_path_is_rejected(self):
-        profile = copy.deepcopy(load_profile())
+        profile = load_profile()
         profile['validation']['evidence'] = 'docs/missing.md'
         with self.assertRaisesRegex(RuntimeError, 'evidence'):
             validate(profile, profile['id'])

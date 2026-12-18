@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #include <assert.h>
 #include "../src/InputState.h"
+#include "../src/KeyMap.h"
 #include "../src/Scroll.h"
 #include "../src/Capture.h"
 #include "../src/EventRouting.h"
@@ -39,10 +40,6 @@ static int screenHeight(void) { return 600; }
 #define GameScreenHeight ((uintptr_t)screenHeight)
 static void note(const char *s) { (void)s; }
 static BOOL editingGameText(void) { return editing; }
-static unsigned unityKey(unsigned code) {
-    if (code>=18 && code<=21) return code+23;
-    return code==13 ? 37 : code==53 ? 60 : code==29 ? 50 : 0;
-}
 static void setCapture(BOOL value) { captured=value; }
 static void sendKeyboard(void) { keyboardWrites++; }
 static void sendMouse(void) {
@@ -138,7 +135,6 @@ int main(void) {
 
         ZZZHostEvent *scroll=[ZZZHostEvent new];
         scroll.window=window; scroll.type=22; scroll.hasPreciseScrollingDeltas=YES;
-        scroll.scrollingDeltaY=8;
         before=mouseWrites;
         scroll.momentumPhase=1;
         scroll.scrollingDeltaY=64;
@@ -161,7 +157,7 @@ int main(void) {
             assert(nativeDispatches==1);
 
             // Editing text must pass scroll, mouse clicks/motion and orphaned keyUp cleanly.
-            unsigned kbBefore=keyboardWrites, mouseBefore=mouseWrites;
+            unsigned mouseBefore=mouseWrites;
             float scrollBefore=deliveredScroll;
             unsigned dispatchesBefore=nativeDispatches;
             editing=YES; captured=forcedCapture=YES;
@@ -189,10 +185,13 @@ int main(void) {
             assert(handleEvent(drag)==drag && mouseWrites==mouseBefore+1);
 
             // Submitting or closing a text box on keyDown must not swallow its matching keyUp.
-            kbBefore=keyboardWrites;
+            unsigned kbBefore=keyboardWrites;
             key.modifierFlags=0; key.keyCode=13; key.type=10;
             assert(handleEvent(key)==key && keys[37/8]==0);
             editing=NO;
+            key.isARepeat=YES;
+            assert(handleEvent(key)==key && keys[37/8]==0 && keyboardWrites==kbBefore);
+            key.isARepeat=NO;
             key.type=11;
             assert(handleEvent(key)==key && keys[37/8]==0 && keyboardWrites==kbBefore);
             // Releasing Command before releasing the modified key must also deliver keyUp.

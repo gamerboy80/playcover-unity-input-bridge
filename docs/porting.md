@@ -1,44 +1,14 @@
 # Porting to another build or game
 
-The reusable part is macOS event handling and a specific Unity Input System ABI.
-The profile supplies game identity, binary edits, addresses and field offsets.
-A similar Unity or HoYoverse game is not automatically compatible. This repository
-contains the ZZZ new Input System profile and an experimental HSR legacy/InControl
-profile. Both use one AppKit host; `bridge.backend` selects game-facing code.
-See [HSR's backend contract](games/hsr.md) for `unity-legacy-v1`. The tables below
-describe the ZZZ `unity-input-system-v1` contract.
+All three games share one AppKit host. The profile selects the game-facing
+backend with `bridge.backend`. ZZZ uses the Input System contract below.
+[HSR](games/hsr.md#backend) uses `unity-legacy-v1`. [Endfield](games/endfield.md)
+combines both and uses per-class static storage.
 
-## Select and build a profile
-
-```sh
-python3 patch.py profiles
-python3 patch.py build --profile zzz
-python3 patch.py install --profile zzz --app '/path/to/Game.app'
-python3 patch.py status --profile zzz --app '/path/to/Game.app'
-python3 patch.py update --profile zzz --app '/path/to/Game.app'
-python3 patch.py restore --profile zzz --app '/path/to/Game.app'
-```
-
-`zzz` selects the reviewed ZZZ 3.4.0 profile by default.
-Profiles use `<bundle-id>-<version>.json`. With `--app`, bundle ID, version and
-executable select an exact profile automatically. For an unknown ZZZ version,
-`apply` attempts [metadata and signature resolution](signatures.md), including
-field extraction and independent native checks. Missing or ambiguous evidence
-stops installation. Explicit versioned profile mismatches are rejected. The
-resolved original framework SHA-256 must still match before installation.
-The `zzz-3.3.0` and `zzz-3.3.1` aliases select older profiles. Existing backups stay in place. Without `--app`, the bundle
-ID selects PlayCover's application path. `update` rebuilds/reapplies the **same
-exact game build's** patch; it does not port a patch to a game update.
-
-Output is isolated in `build/<profile-id>/`. New installation backups and state
-live in `.local/<profile-id>/`; each profile supports one app installation at a
-time. Full framework binaries are converted to compressed reverse
-diffs during apply/update; executable and signature backups remain full copies.
-Diffs retain original blocks changed in either the current or planned framework
-before app writes, so interrupted operations can reconstruct the original from
-either recorded version. Reconstruction must match the exact original SHA-256.
-Restore before updating the game; an externally updated game will
-fail the installed-hash guard and must not be overwritten with an old backup.
+See the README for [installation](../README.md#apply-a-profile) and
+[recovery](../README.md#backups-and-recovery). Each profile supports one
+installation at a time. For compatible updates, try [automatic detection](signatures.md)
+before mapping a build manually.
 
 ## Profile format
 
@@ -52,7 +22,7 @@ ports. Keep their backups under `.local/`.
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Currently `1`; incompatible format changes need a new version. |
-| `id` | Lowercase letters, digits, dots and hyphens; equals the filename stem. |
+| `id` | Filename stem starting with a letter or digit. ASCII letters, digits, dots, underscores and hyphens are allowed. |
 | `game`, `version`, `bundle_id`, `executable` | Display name and exact Info.plist identity (`CFBundleShortVersionString`, `CFBundleIdentifier`, `CFBundleExecutable`). |
 | `architecture` | Currently only thin arm64 Catalyst is supported. |
 | `framework_binary` | Bundle-relative `Frameworks/<name>.framework/<name>`. |
@@ -67,28 +37,17 @@ The loader rejects unequal lengths, overlaps and unaligned arm64 edits. The
 installer first verifies the whole original hash, then every expected byte range.
 Only the explicit replacement ranges may change before signing.
 
-For the historical ZZZ 3.3.0 profile, the input selector edit is:
-
-```json
-{
-  "name": "pc-input-selector",
-  "reason": "Return the independently verified PC enum 2",
-  "file_offset": "0xc22d6b8",
-  "expected": "f44fbea9fd7b01a9",
-  "replacement": "40008052c0035fd6"
-}
-```
-
-This entry is a build-specific example, not a signature to scan for in other games.
-Other functions can start with exactly the same prologue.
+See the [ZZZ profile](../profiles/com.HoYoverse.Nap-3.4.0.json) for an example.
+A matching function prologue alone cannot identify a patch site.
 
 ## Shared backend contract
 
 `bridge.backend = "unity-input-system-v1"` names this repository's verified ABI
 contract; it is not a claim that every Input System 1.x release is interchangeable.
-`image_suffix` must match the selected framework path. All `addresses` are
-preferred Mach-O VM addresses; ASLR is applied at runtime using the image's slide.
-They are not file offsets or offsets from the runtime image header.
+`image_suffix` must match the selected framework path. Use preferred Mach-O VM
+addresses for functions and slots. The bridge adds the image slide at runtime.
+`CameraStaticOffset` is a member offset within the class static storage, as
+shown in [Endfield](games/endfield.md#input-system-class-references-and-fields).
 
 The generated `Profile.h` exposes each address as `Game<Name>` and each field as
 `GameField<Name>`. Never edit that generated file. Its constants are compiled
@@ -113,9 +72,8 @@ preferred VM address of the **writable native callback pointer** behind legacy
 `Input.mousePresent`; it must be pointer-aligned. The bridge replaces that pointer
 once after device validation, returns true while ready, and calls the saved
 original callback otherwise. It does not patch the method's executable bytes.
-Recover the slot through the `BOOL(void)` getter that loads it on each port;
-the examined iOS player returned false while the bridge Mouse existed, causing
-the UI to skip mouse processing.
+Recover the slot from its `BOOL(void)` getter as in the
+[ZZZ analysis](games/zzz.md#confirmed-mouse-presence-fix).
 
 These are the casts used by the existing code. Verify native calling conventions,
 hidden MethodInfo parameters, static versus instance methods, and arm64 struct
@@ -133,30 +91,9 @@ against both getters and live memory; never use unresolved metadata tokens as
 class pointers. The bridge waits for the manager and current Keyboard before
 creating devices.
 
-An Input System profile can set `bridge.legacy_input: true` to also install the
-legacy callback backend. This requires the complete legacy callback addresses,
-frame counter and `scroll_units_per_step`. Both backends receive the same host
-event snapshot before transient motion/scroll values are cleared. Legacy hooks
-initialize once after the registry is ready; waiting for them must not create
-duplicate Input System devices. Use this only when verified game readers need
-both APIs, and test for duplicate menu clicks, key actions and scrolling.
-Set `legacy_buttons: false` only when no gameplay reader depends on injected
-legacy button callbacks; legacy button getters then preserve only the original
-callback result. With `native_menu_buttons: true`, uncaptured menu clicks stay on
-the native UI route, so legacy button injection can remain enabled for captured
-gameplay readers without duplicating menu clicks. When legacy buttons are
-enabled, the key getters also map Unity `KeyCode.Mouse0`..`Mouse4` (`323..327`)
-to injected button held/down/up state and `anyKey`/`anyKeyDown` include mouse
-buttons; this supports games that fall back from Input System keyboard lookups
-to legacy `Input.GetKey(KeyCode.Mouse0)` for mouse-bound actions.
-`legacy_axes` can map `x`, `y` and `scroll` to game-specific axis names. Verify
-the role against the game's InputManager asset or equivalent configuration;
-similar-looking labels alone are insufficient. Canonical Unity names continue
-to work. Aliases are case-insensitive and must not conflict across roles.
-
 | `fields` name | Offset relative to |
 | --- | --- |
-| `StaticInputManager`, `StaticKeyboard`, `StaticMouse` | The dereferenced `Statics` region. |
+| `StaticInputManager`, `StaticKeyboard`, `StaticMouse` | The dereferenced `Statics` region or each class’s static storage. |
 | `DeviceID` | InputDevice object; signed 32-bit ID. |
 | `StateBlock` | InputControl object; four uint32 words: format, byte offset, bit offset, size in bits. |
 | `MousePosition`, `MouseDelta`, `MouseScroll` | Mouse object; control pointers. |
@@ -169,6 +106,24 @@ on a new game too. `mouse_state_bytes` is the exact live payload size (49 in the
 examined ZZZ build); extension bytes are zero-filled, up to a 64-byte bound. The
 bridge rejects a different live size/format. Larger or different payload layouts,
 different static storage, or an engine without this Input System require code.
+
+### Legacy supplement
+
+Set `bridge.legacy_input` to `true` when the game reads both APIs. Supply the
+legacy callback addresses, frame counter and `scroll_units_per_step`. Wait
+for the registry before installing hooks or creating devices. Both backends
+must receive the same motion and scroll values before the bridge clears them.
+Check for duplicate clicks, key actions and scrolling.
+
+- `legacy_buttons` defaults to true. Injected buttons also feed the key
+  getters for `KeyCode.Mouse0` through `Mouse4` (323–327), `anyKey` and
+  `anyKeyDown`. Disable injection only after verifying that the original
+  callbacks cover all button readers.
+- `native_menu_buttons` routes uncaptured clicks and drags through the native
+  UI while preserving captured gameplay input.
+- `legacy_axes` adds case-insensitive aliases for `x`, `y` and `scroll`.
+  Verify each role against the game's InputManager asset. Canonical names
+  still work and labels must be unique across roles.
 
 ## Analysis and validation workflow
 
@@ -192,14 +147,8 @@ different static storage, or an engine without this Input System require code.
    display/window fixes. The bridge restores the recognized PlayTools pointer-lock
    override at runtime; check vanilla PlayCover as well as already patched PlayTools.
 7. Test physical wheels and precise trackpads separately, in menus and gameplay.
-   Record successes and failures in `validation` and analysis notes. The present
-   ZZZ trackpad implementation was confirmed working only after bridging the
-   legacy mouse-presence callback; native event tests and nonzero scroll state
-   alone had been insufficient. Do not inherit a success claim for a new port.
+   Check that momentum stops on finger lift and that gesture end, cancellation
+   and focus loss clear fractional steps. Record physical results separately
+   from synthetic tests in `validation` and the analysis notes.
 8. Exercise restore and retain the original backup. Commit authored profiles,
    source and notes only; never game binaries, metadata dumps or account logs.
-
-Trackpad momentum phases are consumed by the shared event handler so a lifted
-finger ends scrolling. Fractional conversion remainders are cleared at gesture
-end/cancellation and before ignoring momentum. Ordinary physical wheel events
-retain their existing conversion.

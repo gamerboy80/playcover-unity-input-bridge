@@ -80,6 +80,7 @@ int main(void) {
     assert(legacyKeyHeld(511) && !legacyKeyHeld(512));
     frame++; assert(!legacyKeyUp('w'));
     mouseState=(MouseState){.x=100,.y=200,.buttons=1,.sx=120,.sy=-240};legacySendMouse();
+    assert(mouseState.sx==120 && mouseState.sy==-240); // Still available to the Input System.
     frame++;
     float p[3];legacyPosition(p);assert(p[0]==100 && p[1]==200);
     assert(legacyDown(0)==GameLegacyButtons && legacyDown(0)==GameLegacyButtons &&
@@ -96,7 +97,7 @@ int main(void) {
     assert(scroll[0]==120 && scroll[1]==-240);
     legacyScroll(scroll);assert(scroll[1]==-240); // Polling twice must not consume the frame.
     frame++;legacyScroll(scroll);assert(scroll[1]==0 && !legacyDown(0));
-    mouseState.buttons=0;legacySendMouse();frame++;
+    mouseState=(MouseState){.x=100,.y=200};legacySendMouse();frame++;
     assert(legacyUp(0)==GameLegacyButtons && !legacyHeld(0));
     assert(!legacyKeyHeld(323) && legacyKeyUp(323)==GameLegacyButtons && !legacyKeyDown(323));
     frame++;assert(!legacyUp(0));

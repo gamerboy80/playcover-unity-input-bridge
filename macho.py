@@ -37,30 +37,27 @@ def _commands(binary):
     return commands, end, first_section
 
 
-def dylibs(binary):
-    result = []
+def has_dylib(binary, path):
+    found = False
     for pos, cmd, length in _commands(binary)[0]:
         if cmd not in (0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023):
             continue
-        result.append((cmd, _dylib_name(binary, pos, length)))
-    return result
+        if _dylib_name(binary, pos, length) == path:
+            found = True
+    return found
 
 
 def _dylib_name(binary, pos, length):
     name_offset = struct.unpack_from('<I', binary, pos + 8)[0]
     if name_offset < 24 or name_offset >= length:
         raise RuntimeError('Invalid dylib load-command name offset')
-    end = bytes(binary).find(b'\0', pos + name_offset, pos + length)
+    end = binary.find(b'\0', pos + name_offset, pos + length)
     if end < 0:
         raise RuntimeError('Unterminated dylib load-command name')
     try:
         return bytes(binary[pos + name_offset:end]).decode('utf-8')
     except UnicodeDecodeError as error:
         raise RuntimeError('Invalid dylib load-command name') from error
-
-
-def has_dylib(binary, path):
-    return any(name == path for _, name in dylibs(binary))
 
 
 def executable_content(binary):
@@ -101,18 +98,10 @@ def add_dylib(binary, path):
     return binary
 
 
-def remove_dylib(binary, path, required=True):
+def remove_dylib(binary, path):
     commands, end, _ = _commands(binary)
-    matches = []
-    for pos, cmd, length in commands:
-        if cmd != 0xc:
-            continue
-        if _dylib_name(binary, pos, length) == path:
-            matches.append((pos, length))
-    if not matches:
-        if required:
-            raise RuntimeError(f'Dylib load command is not present: {path}')
-        return binary
+    matches = [(pos, length) for pos, cmd, length in commands
+               if cmd == 0xc and _dylib_name(binary, pos, length) == path]
     if len(matches) != 1:
         raise RuntimeError(f'Expected one dylib load command for {path}, found {len(matches)}')
     pos, length = matches[0]

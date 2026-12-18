@@ -1,11 +1,10 @@
 # Automatic version detection
 
-`patch.py apply --profile zzz` selects a reviewed profile when one matches. For an
-unknown version it tries the selected game’s signature contract before building. An explicitly
-versioned profile never silently changes its target version. `resolve --app APP`
-performs detection without changing the app. `--profile zzz-test` and `--profile hsr-test` select the
-experimental platform/settings variants. Endfield’s reviewed profile is test-only,
-so use `--profile endfield` with `apply` or `resolve`.
+[Profile selection](../README.md#apply-a-profile) uses an exact reviewed
+profile when available. For new versions, the resolver reads the game's
+contract from [signatures/](../signatures/). The checks below describe ZZZ.
+[HSR](#hsr-contract) and [Endfield](#endfield-contract) use different metadata
+layouts and callback rules.
 
 ## Checks
 
@@ -41,13 +40,9 @@ so use `--profile endfield` with `apply` or `resolve`.
    method addresses and extraction evidence before installation. Standard backup,
    signing, independent-file-change and restore checks still apply.
 
-The contract lives in `signatures/com.HoYoverse.Nap.json`. It contains authored
-method identities and instruction signatures, not game binaries or metadata
-dumps. The same resolver produces the regular and experimental profile edits.
-The resolver checks test-only functions when the selected test profile uses
-their patches. It extracts the state block offset from the verified getter,
-checks its range and alignment, and verifies the input selector edit at the
-function entry.
+The regular and experimental ZZZ profiles share a contract. Only the selected
+variant's patch functions are required.
+
 Local profile IDs include the game version, variant and a signature-contract digest
 (`-auto-<digest>` or `-platform-pc-settings-auto-<digest>-test`). This keeps
 contract revisions separate without overwriting previously resolved profiles.
@@ -83,11 +78,6 @@ resolver follows the verified branches and requires both helpers to reference
 the same static storage as the input-device getters. The category filter
 must also contain the verified category-8 edit.
 
-Field extraction and byte patches run against the resolved functions. Their
-local instruction checks, range checks, alignment checks and call destination
-checks still apply. Metadata identity alone cannot establish field offsets or
-which branch implements a platform check. Ambiguous native tables stop lookup
-before subsequent implementation checks run.
 Failures are collected within each stage, including independent field
 extractions and patch sites. A missing rule for a template address or field
 also stops resolution. Managed rules that map to no bridge address can remain
@@ -127,58 +117,10 @@ operands and record the actual expected bytes. The keyboard-support patch
 pattern includes the preceding call/branch sequence so the earlier return site
 is selected unambiguously.
 
-## Limits
-
-The ZZZ contract covers the examined metadata record layouts and input backend.
-Layout discovery requires the expected sentinel records and a unique set of
-compatible columns. The resolver stops when it cannot prove a match.
-
-Keyboard state format, extended Mouse payload size and native calling conventions
-remain backend contracts. Runtime device validation disables the bridge on an
-unexpected Mouse format or size. Static resolution does not prove gameplay or
-menu behavior. A generated profile records `runtime_validated: false`.
-
-New metadata encodings, changed native selector code or a different backend require
-research and a contract update. Endfield requires the examined IL2CPP v29 layout,
-module tables, wrapper compiler shape and typed-static access patterns; its
-generated profiles remain experimental and require physical validation. Automatic
-detection is not a promise that arbitrary updates or games will work.
-
-## Validation
-
-Synthetic tests cover shuffled metadata columns, duplicate tables, relocated
-methods and field offsets, ARM64 register chains and branch targets, ambiguous
-scans and VM/file mappings. Optional fixture tests reconstruct both variants
-of each reviewed ZZZ build and compare every bridge address, field, byte edit
-and framework hash. Set `ZZZ_ORIGINAL_FRAMEWORK` and `ZZZ_METADATA` for 3.3.1,
-or `ZZZ_34_APP` to the unpatched 3.4.0 app bundle. These files must never be committed.
-Set `ZZZ_FRAMEWORKS` to a colon-separated list of original 3.3.0, 3.3.1 or
-3.4.0 framework paths to check the selector, its helpers and the manager field
-against each exact build without metadata. The 3.4.0 and HSR 4.7.0 fixture
-tests also simulate compiler changes in memory, move a ZZZ device field and
-swap HSR key callback slots. They require the resolver to recover the new
-values under an unknown version.
-
-The ZZZ PlayCover plugin embeds the same signature contract. With `ZZZ_34_APP`
-set, `sh tests/run.sh` compares the native resolver with the reviewed profile
-and checks changed field offsets, a relocated patch site, and rejection of
-changed selector instructions. Set `ZZZ_34_ORIGINAL_FRAMEWORK` to a verified
-original framework if the fixture app already has the installer-managed patch.
-
-For Endfield, set `ENDFIELD_ORIGINAL_FRAMEWORK` and `ENDFIELD_METADATA` to check
-the full 1.7.2 reconstruction, changed field offsets, a moved cached slot and
-rejection of a changed patch site. Set `ENDFIELD_163_FRAMEWORK` to check native
-rules, cached wrappers, managed entry anchors and patch masks against the
-archived 1.6.3 framework. The local fixture is never required or committed.
-
 ## HSR contract
 
 `signatures/com.HoYoverse.hkrpgoversea.json` (`"metadata": "hsr"`) covers HSR 4.7.0
 and later candidates. Archived 4.6.0 keeps its exact profile and is not resolved.
-Use `resolve --profile hsr --app APP` or `resolve --profile hsr-test --app APP`
-for read-only detection. The unversioned `hsr` and `hsr-test` aliases also attempt
-resolution when applying to an unknown version; explicit versioned IDs stay strict.
-
 The resolver locates the HSR metadata accessors
 from instructions inside each function, follows their table references and decodes class
 and method names from the MHY records. It follows the native method index to
@@ -195,14 +137,32 @@ looks up its own patch methods and their call targets. The resolver distinguishe
 function. UI scroll return PCs must follow BLR. The resolver encodes the
 mouse-processing call and cursor-mode branch using their resolved destinations.
 
-The legacy ABI and scroll scale remain the reviewed backend contract. Detection
-must stop on missing, ambiguous or changed instruction shapes; it does not prove
-future gameplay compatibility. A change to the metadata encoding, table accessors,
-managed names or input ABI can require updating the contract. No game installation
-or launch is needed for resolution.
+The legacy ABI and scroll scale remain the reviewed backend contract. See
+the [graphics panel checks](games/hsr.md#graphics-panel-patch) for Luau packs.
 
-Set `HSR_47_APP` to the unpatched 4.7.0 app to run the optional local fixture
-checks. They compare every bridge address, byte patch and framework hash for
-both variants.
-For an installed patch, set `HSR_47_ORIGINAL_FRAMEWORK` to its saved original
-framework while `HSR_47_APP` supplies the matching metadata.
+## Limits
+
+Changes to metadata encoding, instruction patterns or the input ABI can require
+a contract update. Keyboard state, extended Mouse payload size and calling
+conventions remain backend assumptions. The bridge checks the live Mouse format
+and size at startup. Generated profiles record `runtime_validated: false`.
+
+## Validation
+
+Run `sh tests/run.sh` for synthetic checks. Optional local fixtures compare
+resolved addresses, fields, edits and framework hashes with reviewed builds.
+Keep all game files out of Git.
+
+| Fixture | Environment variables |
+| --- | --- |
+| ZZZ 3.3.1 | `ZZZ_ORIGINAL_FRAMEWORK` and `ZZZ_METADATA` |
+| ZZZ 3.4.0 | `ZZZ_34_APP` and, for a patched app, `ZZZ_34_ORIGINAL_FRAMEWORK` |
+| ZZZ selector, helpers and manager without metadata | `ZZZ_FRAMEWORKS` with colon-separated original 3.3.0, 3.3.1 or 3.4.0 framework paths |
+| HSR 4.7.0 | `HSR_47_APP` and, for a patched app, `HSR_47_ORIGINAL_FRAMEWORK` |
+| Endfield 1.7.2 | `ENDFIELD_ORIGINAL_FRAMEWORK` and `ENDFIELD_METADATA` |
+| Endfield 1.6.3 native rules, wrappers, anchors and patch masks | `ENDFIELD_163_FRAMEWORK` |
+
+The latest fixtures simulate compiler changes and moved fields or callback
+slots. ZZZ 3.4.0 also checks the plugin's native resolver against the reviewed
+profile, relocates a patch site and tests rejection of changed selector code.
+HSR 4.7.0 exercises Luau pack relocation, cache rotation and restoration.

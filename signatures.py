@@ -2,7 +2,6 @@
 import bisect
 import copy
 import hashlib
-import json
 import struct
 
 from macho import _commands

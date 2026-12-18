@@ -62,6 +62,7 @@ static double imageDeadline;
 static uintptr_t slide;
 #if !GameLegacyBackend
 static uintptr_t mouse, keyboard;
+static size_t mouseStateBytes;
 #endif
 // The unity-input-system-v1 backend uses the 110-key, 14-byte Unity Key bitset.
 static uint8_t keys[14];
@@ -80,9 +81,6 @@ static BOOL wasActive;
 static bool discardFirstMotion;
 static double captureNotBefore, ignoreMotionUntil;
 static BOOL sawScroll, sawPreciseScroll;
-#if !GameLegacyBackend
-static size_t mouseStateBytes;
-#endif
 static double scrollRemainderX, scrollRemainderY;
 static CreateWheel createCGWheel;
 static void (*setCGInteger)(void *, uint32_t, int64_t);
@@ -134,10 +132,7 @@ static id nativeWheelEvent(ZZZHostEvent *event, id window, float x, float y) {
 #if GameLegacyBackend || GameLegacySupplement
 #include "LegacyBackend.h"
 #endif
-#if GameLegacyBackend
-static void sendKeyboard(void) { legacySendKeyboard(); }
-static void sendMouse(void) { legacySendMouse(); }
-#else
+#if !GameLegacyBackend
 static void queueState(uintptr_t device, uint32_t format, const void *state, size_t size) {
     if (!ready || !device) return;
     int deviceID = *(int *)(device + GameFieldDeviceID);
@@ -149,14 +144,19 @@ static void queueState(uintptr_t device, uint32_t format, const void *state, siz
     memcpy(bytes+sizeof(header), state, size);
     ((void (*)(void *))(slide+GameQueueInputEvent))(bytes);
 }
+#endif
 
 static void sendKeyboard(void) {
+#if !GameLegacyBackend
     queueState(keyboard, 0x4b455953, keys, sizeof(keys));
-#if GameLegacySupplement
+#endif
+#if GameLegacyBackend || GameLegacySupplement
     legacySendKeyboard();
 #endif
 }
+
 static void sendMouse(void) {
+#if !GameLegacyBackend
     if (GameCameraInput!=0 && captured && (mouseState.dx!=0 || mouseState.dy!=0) &&
         ((int (*)(void))(slide+GameCursorLock))()==1) {
         uintptr_t camera=inputStatic(GameCameraManagerType,GameCameraStaticOffset);
@@ -173,11 +173,11 @@ static void sendMouse(void) {
     if (!sawMotion && (mouseState.dx!=0 || mouseState.dy!=0)) {
         sawMotion=YES; note("Native mouse motion forwarded to Unity");
     }
-#if GameLegacySupplement
-    MouseState saved=mouseState;
-    legacySendMouse();
-    mouseState=saved;
 #endif
+#if GameLegacyBackend || GameLegacySupplement
+    legacySendMouse();
+#endif
+#if !GameLegacyBackend
     // FastMouse appends pressure/radius controls beyond the standard 30-byte state.
     uint8_t state[MaxDeviceStateBytes];
     size_t size=packMouseState(state, &mouseState, mouseStateBytes);
@@ -185,10 +185,9 @@ static void sendMouse(void) {
         ((void (*)(uintptr_t))(slide+GameMouseMakeCurrent))(mouse);
         queueState(mouse, 0x4d4f5553, state, size);
     }
+#endif
     mouseState.dx = mouseState.dy = mouseState.sx = mouseState.sy = 0;
 }
-
-#endif
 
 static void hideHostCursor(void) { [(id)NSClassFromString(@"NSCursor") hide]; }
 static void unhideHostCursor(void) { [(id)NSClassFromString(@"NSCursor") unhide]; }
@@ -294,21 +293,18 @@ static void initializeDevices(void) {
     if (!slide) return;
 #endif
     if (!ready) {
-#if GameLegacyBackend
-        if (!initializeLegacy()) return;
-        Class eventClass=NSClassFromString(@"NSEvent");
-#else
+#if !GameLegacyBackend
         if (!inputStatic(GameInputSystemType,GameFieldStaticInputManager) ||
             !inputStatic(GameKeyboardType,GameFieldStaticKeyboard)) return;
-#if GameLegacySupplement
-        static BOOL legacyReady;
-        if (!legacyReady) {
-            if (!initializeLegacy()) return;
-            legacyReady=YES;
-        }
 #endif
         Class eventClass=NSClassFromString(@"NSEvent");
         if (!eventClass) { bridgeInitializationFailed("AppKit event class unavailable"); return; }
+#if GameLegacyBackend || GameLegacySupplement
+        static BOOL legacyReady;
+        if (!legacyReady) legacyReady=initializeLegacy();
+        if (!legacyReady) return;
+#endif
+#if !GameLegacyBackend
         void *(*newString)(const char *,int)=(void *)(slide+GameNewString);
         uintptr_t (*addDevice)(void *,void *,void *)=(void *)(slide+GameAddDevice);
         mouse=addDevice(newString("Mouse",5),newString("Desktop Mouse",13),NULL);

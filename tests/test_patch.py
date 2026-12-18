@@ -1,6 +1,5 @@
 import contextlib
 import io
-import importlib.util
 from pathlib import Path
 import struct
 import unittest
@@ -11,13 +10,9 @@ import shutil
 import tempfile
 from unittest.mock import patch
 
+import patch as module
 from macho import add_dylib
-from profiles import load_profile
-
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('zzz_patch', ROOT / 'patch.py')
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+from profiles import ROOT, load_profile
 
 
 class PatchTests(unittest.TestCase):
@@ -30,7 +25,7 @@ class PatchTests(unittest.TestCase):
         self.assertLess(output.index('--profile hsr\n'), output.index('--profile hsr-test\n'))
 
     def test_apply_alias_invokes_install(self):
-        profile = copy.deepcopy(load_profile('hsr'))
+        profile = load_profile('hsr')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app, _ = self.fake_app(root, profile)
@@ -104,8 +99,8 @@ class PatchTests(unittest.TestCase):
                 self.assertEqual(install.call_args.args[1], expected)
 
     def test_restore_with_app_uses_detected_active_profile(self):
-        profile = copy.deepcopy(load_profile('hsr'))
-        test_profile = copy.deepcopy(load_profile('hsr-test'))
+        profile = load_profile('hsr')
+        test_profile = load_profile('hsr-test')
         with tempfile.TemporaryDirectory() as tmp:
             app, _ = self.fake_app(Path(tmp), profile)
             local = Path(tmp) / '.local' / test_profile['id']
@@ -118,7 +113,7 @@ class PatchTests(unittest.TestCase):
             restore.assert_called_once_with(app.resolve(), state, test_profile, local)
 
     def test_apply_reuses_verified_backup_after_restore(self):
-        profile = copy.deepcopy(load_profile())
+        profile = load_profile()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app, _ = self.fake_app(root, profile)
@@ -161,7 +156,7 @@ class PatchTests(unittest.TestCase):
             self.assertNotIn('Status: Unpatched', out.getvalue())
 
     def test_status_without_saved_installation(self):
-        profile = copy.deepcopy(load_profile())
+        profile = load_profile()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app, _ = self.fake_app(root, profile)
@@ -181,11 +176,13 @@ class PatchTests(unittest.TestCase):
             {'file_offset': '0x14', 'expected': '65666768', 'replacement': '31323334'},
         ]}
         source = bytearray(b'----abcd------------efgh----')
-        result = module.patch_instructions(source.copy(), profile)
+        result = module.patch_instructions(source, profile)
+        self.assertEqual(source, b'----abcd------------efgh----')
         self.assertEqual(result, b'----WXYZ------------1234----')
-        source[4] = 0
+        source[20] = 0
         with self.assertRaisesRegex(RuntimeError, 'Unexpected instructions'):
             module.patch_instructions(source, profile)
+        self.assertEqual(source[4:8], b'abcd')
 
     def executable(self):
         binary = bytearray(1024)
@@ -208,6 +205,10 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(size, 152 + length)
         self.assertEqual(length % 8, 0)
         self.assertIn(b'@executable_path/Frameworks/NativeInputBridge.dylib\0', result[184:512])
+        add_dylib(result, 'other.dylib')
+        struct.pack_into('<I', result, 184 + length + 8, 0)
+        with self.assertRaisesRegex(RuntimeError, 'name offset'):
+            module.has_dylib(result, module.LOAD_PATH)
 
     def signed_executable(self, signature):
         binary = self.executable()
@@ -262,7 +263,7 @@ class PatchTests(unittest.TestCase):
         return app, bridge
 
     def test_profile_install_update_rollback_and_restore(self):
-        profile = copy.deepcopy(load_profile())
+        profile = load_profile()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app, bridge = self.fake_app(root, profile)

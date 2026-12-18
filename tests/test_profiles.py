@@ -51,8 +51,8 @@ class ProfileTests(unittest.TestCase):
 
     def test_legacy_scroll_units_require_a_bounded_integer(self):
         for value in (0, -1, 1201, True, '120', None):
-            profile=copy.deepcopy(load_profile('hsr'))
-            profile['bridge']['scroll_units_per_step']=value
+            profile = load_profile('hsr')
+            profile['bridge']['scroll_units_per_step'] = value
             with self.assertRaisesRegex(RuntimeError, 'scroll units'):
                 validate(profile, profile['id'])
 
@@ -74,60 +74,60 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(select_profile(info, 'generated-test'), generated)
 
     def test_separate_type_statics_require_the_complete_layout(self):
-        profile=copy.deepcopy(load_profile('endfield'))
-        header=generate_header(profile)
+        profile = load_profile('endfield')
+        header = generate_header(profile)
         self.assertIn('#define GameTypeStatics 1', header)
         self.assertIn('#define GameFieldStaticKeyboard 0x0ULL', header)
         for group, name in (('addresses','KeyboardType'), ('fields','StaticFields')):
-            incomplete=copy.deepcopy(profile)
+            incomplete = copy.deepcopy(profile)
             incomplete['bridge'][group].pop(name)
             with self.assertRaisesRegex(RuntimeError, 'missing bridge'):
                 validate(incomplete, incomplete['id'])
-        profile['bridge']['static_storage']='unknown'
+        profile['bridge']['static_storage'] = 'unknown'
         with self.assertRaisesRegex(RuntimeError, 'static storage'):
             validate(profile, profile['id'])
 
     def test_legacy_supplement_requires_callbacks_and_scroll_scale(self):
-        profile=copy.deepcopy(load_profile('endfield'))
+        profile = load_profile('endfield')
         self.assertIn('#define GameLegacySupplement 1', generate_header(profile))
         self.assertIn('#define GameLegacyButtons 1', generate_header(profile))
-        invalid=copy.deepcopy(profile)
-        invalid['bridge']['legacy_buttons']='false'
+        invalid = copy.deepcopy(profile)
+        invalid['bridge']['legacy_buttons'] = 'false'
         with self.assertRaisesRegex(RuntimeError, 'legacy_buttons'):
             validate(invalid, invalid['id'])
         for group, name in (('addresses','AxisSlot'), ('addresses','FrameCount')):
-            incomplete=copy.deepcopy(profile)
+            incomplete = copy.deepcopy(profile)
             incomplete['bridge'][group].pop(name)
             with self.assertRaisesRegex(RuntimeError, 'missing bridge'):
                 validate(incomplete, incomplete['id'])
-        profile['bridge']['scroll_units_per_step']=0
+        profile['bridge']['scroll_units_per_step'] = 0
         with self.assertRaisesRegex(RuntimeError, 'scroll units'):
             validate(profile, profile['id'])
-        profile=copy.deepcopy(load_profile('hsr'))
-        profile['bridge']['legacy_input']=True
+        profile = load_profile('hsr')
+        profile['bridge']['legacy_input'] = True
         with self.assertRaisesRegex(RuntimeError, 'legacy_input'):
             validate(profile, profile['id'])
 
     def test_camera_mapping_must_be_complete(self):
-        profile=copy.deepcopy(load_profile('endfield'))
+        profile = load_profile('endfield')
         for name in ('CameraManagerType', 'CameraInput', 'CameraStaticOffset'):
-            invalid=copy.deepcopy(profile)
+            invalid = copy.deepcopy(profile)
             invalid['bridge']['addresses'].pop(name)
             with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, 'complete verified mapping'):
                 validate(invalid, invalid['id'])
 
     def test_axis_aliases_reject_ambiguous_or_invalid_labels(self):
-        profile=copy.deepcopy(load_profile('endfield'))
+        profile = load_profile('endfield')
         self.assertIn('#define GameLegacyAxisXName "MouseAxis1"', generate_header(profile))
         for axes in ({'z':'MouseAxis1'}, {'x':''}, {'x':'a\nb'}, {'x':12},
                      {'x':'Mouse Y'}, {'x':'same','scroll':'SAME'}):
-            invalid=copy.deepcopy(profile)
+            invalid = copy.deepcopy(profile)
             invalid['bridge']['legacy_axes']=axes
             with self.subTest(axes=axes), self.assertRaises(RuntimeError):
                 validate(invalid, invalid['id'])
 
     def test_a_new_profile_changes_generated_runtime_values(self):
-        profile = copy.deepcopy(load_profile())
+        profile = load_profile()
         profile['id'] = 'another-game-1.0'
         profile['bridge']['addresses']['NativeTime'] = '0x123400'
         profile['bridge']['addresses']['EnableMouseProcessing'] = '0x0'
@@ -136,7 +136,7 @@ class ProfileTests(unittest.TestCase):
         self.assertIn('#define GameEnableMouseProcessing 0x0ULL', header)
 
     def test_optional_mouse_callbacks_default_off_and_require_pointer_alignment(self):
-        profile = copy.deepcopy(load_profile())
+        profile = load_profile()
         from profiles import OPTIONAL_ADDRESSES
         for key in OPTIONAL_ADDRESSES:
             profile['bridge']['addresses'].pop(key, None)

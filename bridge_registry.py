@@ -6,19 +6,15 @@ import os
 import fcntl
 import subprocess
 from pathlib import Path
-import tempfile
 
-from macho import add_dylib, dylibs, executable_content, remove_dylib
+from backups import digest, write_atomic, write_json
+from macho import add_dylib, executable_content, has_dylib, remove_dylib
 
 # The persisted `owners` map keeps its original shape so existing registries stay valid.
 OWNER = 'native-input'
 LOAD_PATH = '@executable_path/Frameworks/NativeInputBridge.dylib'
 OWNERS = {OWNER: LOAD_PATH}
 SCHEMA_VERSION = 1
-
-
-def _digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _root(app, bundle_id, version):
@@ -54,15 +50,19 @@ def _locked(root):
         os.close(descriptor)
 
 
+def signature_directories(app):
+    return {path.relative_to(app) for path in app.rglob('_CodeSignature')
+            if path.is_dir() and not path.is_symlink()}
+
+
 def signature_hashes(app):
     result = {}
-    for directory in app.rglob('_CodeSignature'):
-        if directory.is_symlink() or not directory.is_dir():
-            continue
+    for relative in signature_directories(app):
+        directory = app / relative
         for path in directory.rglob('*'):
             if path.is_symlink() or not path.is_file():
                 raise RuntimeError(f'Unexpected code-signature resource: {path}')
-            result[str(path.relative_to(app))] = _digest(path)
+            result[str(path.relative_to(app))] = digest(path)
     return result
 
 
@@ -70,7 +70,7 @@ def _capture(app, main_relative):
     main = app / main_relative
     if main.is_symlink() or not main.is_file():
         raise RuntimeError(f'Game executable is missing or unsafe: {main_relative}')
-    return {'main_sha256': _digest(main), 'signatures': signature_hashes(app)}
+    return {'main_sha256': digest(main), 'signatures': signature_hashes(app)}
 
 
 def _stored(registry):
@@ -85,20 +85,11 @@ def _save(registry):
     root = Path(registry['root'])
     _check_paths(root)
     root.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix='.state-', dir=root)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as output:
-            json.dump(_stored(registry), output, indent=2)
-            output.write('\n')
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(name, root / 'state.json')
-    finally:
-        Path(name).unlink(missing_ok=True)
+    write_json(root / 'state.json', _stored(registry))
 
 
 def _valid_owners(owners):
-    return isinstance(owners, dict) and all(OWNERS.get(owner) == path for owner, path in owners.items())
+    return isinstance(owners, dict) and owners in ({}, OWNERS)
 
 
 def _state_allowed(actual, state):
@@ -165,7 +156,7 @@ def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall
                 data.get('main_relative') != main_relative):
             raise RuntimeError('Bridge registry belongs to a different app build.')
         base = root / 'main.original'
-        if base.is_symlink() or not base.is_file() or _digest(base) != data.get('base_sha256'):
+        if base.is_symlink() or not base.is_file() or digest(base) != data.get('base_sha256'):
             raise RuntimeError('Bridge registry baseline is missing or changed.')
         data['root'] = str(root)
         actual = _capture(app, main_relative)
@@ -202,22 +193,14 @@ def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall
         remove_dylib(current, LOAD_PATH)
     root.mkdir(parents=True, exist_ok=True)
     baseline = root / 'main.original'
-    fd, name = tempfile.mkstemp(prefix='.main-', dir=root)
-    try:
-        with os.fdopen(fd, 'wb') as output:
-            output.write(current)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(name, baseline)
-    finally:
-        Path(name).unlink(missing_ok=True)
+    write_atomic(baseline, current)
     state = {
         'schema_version': SCHEMA_VERSION,
         'app': str(app),
         'bundle_id': bundle_id,
         'version': version,
         'main_relative': main_relative,
-        'base_sha256': _digest(baseline),
+        'base_sha256': digest(baseline),
         'owners': owners,
         'current': _capture(app, main_relative),
         'root': str(root),
@@ -227,7 +210,7 @@ def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall
 
 
 def owners_in(binary):
-    return dict(OWNERS) if any(name == LOAD_PATH for _, name in dylibs(binary)) else {}
+    return dict(OWNERS) if has_dylib(binary, LOAD_PATH) else {}
 
 
 def compose(registry, owners):
@@ -254,8 +237,11 @@ def begin(registry, owners, staged_app):
 def recover(registry, app):
     """Adopt the live side of an interrupted atomic bundle replacement."""
     with _locked(registry['root']):
+        actual = _capture(Path(app), registry['main_relative'])
+        if _latest(registry) != _stored(registry) or not _state_allowed(actual, registry):
+            raise RuntimeError('The app or bridge registry changed during recovery.')
         registry['owners'] = owners_in((Path(app) / registry['main_relative']).read_bytes())
-        registry['current'] = _capture(Path(app), registry['main_relative'])
+        registry['current'] = actual
         registry.pop('pending', None)
         _save(registry)
 

@@ -1,4 +1,4 @@
-"""Reverse block diffs for large binaries; originals are verified after reconstruction."""
+"""Atomic installer records and verified reverse diffs for large binaries."""
 from contextlib import ExitStack
 import hashlib
 import json
@@ -10,6 +10,30 @@ import zlib
 from profiles import require
 
 BLOCK_SIZE = 64 * 1024
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            result.update(block)
+    return result.hexdigest()
+
+
+def write_atomic(destination, data):
+    fd, name = tempfile.mkstemp(prefix='.' + destination.name + '-', dir=destination.parent)
+    try:
+        with os.fdopen(fd, 'wb') as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(name, destination)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def write_json(destination, record):
+    write_atomic(destination, (json.dumps(record, indent=2) + '\n').encode())
 
 
 def diff_path(backup):
@@ -61,14 +85,6 @@ def write_diff(backup, original, candidates, expected):
     data = zlib.compress(json.dumps({'version': 1, 'size': len(original), 'blocks': blocks}).encode())
     destination = diff_path(backup)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix='.diff-', dir=destination.parent)
-    try:
-        with os.fdopen(fd, 'wb') as output:
-            output.write(data)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(name, destination)
-    finally:
-        Path(name).unlink(missing_ok=True)
+    write_atomic(destination, data)
     # A complete diff is committed before retiring a legacy full binary backup.
     backup.unlink(missing_ok=True)
