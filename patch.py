@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Profile-locked native Unity input patch; local backups never enter Git."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -13,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-from profiles import (AUTO_ALIASES, DEFAULT_PROFILE, PROFILE_ALIASES, NoMatchingProfile, instruction_patches,
+from profiles import (AUTO_ALIASES, DEFAULT_PROFILE, PROFILE_ALIASES, NoMatchingProfile, generate_header, instruction_patches,
                       load_profile, match_app, require, select_profile, profile_paths)
 import bridge_registry
 import backups
@@ -23,7 +25,23 @@ from bridge_registry import LOAD_PATH, signature_directories
 from macho import has_dylib, executable_content
 
 ROOT = Path(__file__).resolve().parent
+PLAYCOVER_APPS = Path.home() / 'Library/Containers/io.playcover.PlayCover/Applications'
 LIBRARY = 'Frameworks/NativeInputBridge.dylib'
+ZZZ_PLUGIN = 'Frameworks/UserPlugins/ZZZDesktopInput.dylib'
+
+
+@contextmanager
+def installer_lock():
+    # Serialize the manager and CLI even during the build and backup steps.
+    fd = os.open(ROOT, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('Another patch operation is running. Wait for it to finish and retry.') from error
+        yield
+    finally:
+        os.close(fd)
 
 
 def app_paths(profile):
@@ -362,6 +380,19 @@ def applied_profile(app, info):
     return matches[0] if matches else None
 
 
+def patch_revision(profile):
+    """Fingerprint the local bridge sources, generated settings and patch plans."""
+    root = Path(__file__).resolve().parent
+    source = root / 'src'
+    files = [root / 'build.sh', source / 'NativeInputBridge.m']
+    files.extend(sorted(path for path in source.glob('*.h') if not path.name.startswith('ZZZ')))
+    if profile.get('luau_discovery'):
+        files.extend([root / 'luau.py', root / 'luau_resolver.py'])
+    inputs = [generate_header(profile), profile['patches'], profile.get('luau'),
+              [(path.name, digest(path)) for path in files]]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
 def build(profile):
     print(f'Building the input bridge for {profile["game"]} {profile["version"]}...', flush=True)
     run('/bin/sh', str(ROOT / 'build.sh'), profile['id'])
@@ -439,7 +470,7 @@ def stage_framework(staged, profile, local, original):
     run('/usr/bin/codesign', '--verify', '--strict', str(framework))
 
 
-def _apply_staged(app, state, profile, local, registry, original, status_message=None):
+def _apply_staged(app, state, profile, local, registry, original, revision, status_message=None):
     binary, _, main = app_paths(profile)
     with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
         staged = Path(tmp) / app.name
@@ -475,6 +506,7 @@ def _apply_staged(app, state, profile, local, registry, original, status_message
             require(all(digest(app / path) == expected for path, expected in planned.items()),
                     'Installed files differ from the staged patch.')
             state['profile'] = profile['id']
+            state['revision'] = revision
             state['installed'] = planned
             state['status'] = 'installed'
             state.pop('recovery', None)
@@ -589,12 +621,13 @@ def install(app, profile, local):
     has_backup = (local / 'state.json').exists() or (local / 'original').exists()
     if has_backup:
         state, framework_bytes = saved_backup(app, profile, local, registry)
+    revision = patch_revision(profile)
     build(profile)
     print('Using the saved backup of the original game files...' if has_backup
           else 'Saving a backup of the original game files...', flush=True)
     if not has_backup:
         state, framework_bytes = new_backup(app, profile, local)
-    _apply_staged(app, state, profile, local, registry, framework_bytes,
+    _apply_staged(app, state, profile, local, registry, framework_bytes, revision,
                   'Installing the bridge and checking the app signature...')
     print(f'Done. The input bridge is installed for {profile["game"]} {profile["version"]}.')
     print('Native mouse capture is enabled. Option+M remains available as a fallback.')
@@ -656,10 +689,32 @@ def update(app, state, profile, local):
             f'{profile_name(profile)} is not currently patched, so there is nothing to update. Run status to check the active profile.')
     registry = check_installed(app, state, profile)
     original = original_framework(app, profile, local)
+    revision = patch_revision(profile)
     build(profile)
     print('Updating the bridge and checking the app signature...', flush=True)
-    _apply_staged(app, state, profile, local, registry, original)
+    _apply_staged(app, state, profile, local, registry, original, revision)
     print('Done. The input bridge is updated. Your original backup is unchanged.')
+
+
+def unpatched_state(app, app_info, profile):
+    require((app / profile['executable']).is_file() and os.access(app / profile['executable'], os.X_OK),
+            'The game executable is missing or cannot be run. Cannot confirm an unpatched app.')
+    candidates = [profile] + [load_profile(path.stem) for path in profile_paths(ROOT)
+                              if path.stem != profile['id']]
+    for candidate in candidates:
+        if not match_app(candidate, app_info):
+            continue
+        record = local_directory(candidate) / 'state.json'
+        if record.exists():
+            saved = read_state(record)
+            if saved.get('app') == str(app) and saved.get('status') == 'restored':
+                require(original_executable(app, candidate, saved, record.parent),
+                        'The game executable differs from its saved original. Cannot confirm an unpatched app.')
+    require(not (app / LIBRARY).exists() and
+            not has_dylib((app / profile['executable']).read_bytes(), LOAD_PATH) and
+            digest(app / profile['framework_binary']) == profile['original_sha256'],
+            'The game has modified files but no saved patch information. Cannot determine patch status safely.')
+    return {'app': str(app), 'status': 'unpatched'}
 
 
 def print_details(profile, app, local):
@@ -744,10 +799,11 @@ def main():
     profile = None
     if app is None:
         profile = load_profile(args.profile or DEFAULT_PROFILE)
-        app = (Path.home() / 'Library/Containers/io.playcover.PlayCover/Applications' /
-               (profile['bundle_id'] + '.app')).resolve()
+        app = (PLAYCOVER_APPS / (profile['bundle_id'] + '.app')).resolve()
         if args.command != 'build':
             app_info = read_app_info(app)
+    if args.command in ('install', 'update'):
+        require(not (app / ZZZ_PLUGIN).exists(), 'Remove ZZZDesktopInput from PlayCover Custom Plugins first.')
     local = detected = detected_status = None
     if args.command in ('status', 'restore', 'update'):
         detected = applied_profile(app, app_info)
@@ -784,24 +840,7 @@ def main():
         if detected:
             state = dict(state, status=detected_status)
         else:
-            require((app / profile['executable']).is_file() and os.access(app / profile['executable'], os.X_OK),
-                    'The game executable is missing or cannot be run. Cannot confirm an unpatched app.')
-            candidates = [profile] + [load_profile(path.stem) for path in profile_paths(ROOT)
-                                      if path.stem != profile['id']]
-            for candidate in candidates:
-                if not match_app(candidate, app_info):
-                    continue
-                record = local_directory(candidate) / 'state.json'
-                if record.exists():
-                    saved = read_state(record)
-                    if saved.get('app') == str(app) and saved.get('status') == 'restored':
-                        require(original_executable(app, candidate, saved, record.parent),
-                                'The game executable differs from its saved original. Cannot confirm an unpatched app.')
-            require(not (app / LIBRARY).exists() and
-                    not has_dylib((app / profile['executable']).read_bytes(), LOAD_PATH) and
-                    digest(app / profile['framework_binary']) == profile['original_sha256'],
-                    'The game has modified files but no saved patch information. Cannot determine patch status safely.')
-            state = {'app': str(app), 'status': 'unpatched'}
+            state = unpatched_state(app, app_info, profile)
         if args.json:
             print(json.dumps(state, indent=2))
         else:
@@ -820,7 +859,8 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        with installer_lock():
+            main()
     except subprocess.CalledProcessError as error:
         command = Path(error.cmd[0]).name if isinstance(error.cmd, (list, tuple)) else str(error.cmd)
         if command == 'codesign':

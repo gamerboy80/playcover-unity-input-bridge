@@ -26,6 +26,31 @@ Keep a copy of the original app. Disable PlayCover keymapping for the game and
 close it before changing plugins or applying, updating or restoring a patch.
 Run one installer operation at a time.
 
+## Patch Manager
+
+On macOS 14 or newer, build and open the native app from the repository root.
+
+~~~sh
+sh manager/build.sh
+open "build/Patch Manager.app"
+~~~
+
+Keep the app in `build/` so it can use this checkout's installer, profiles
+and backups. The sidebar lists supported games in PlayCover's Applications
+folder. **Add Game** (⌘O) includes another app for this session. **Refresh**
+(⌘R) rechecks the game files. Choose a test profile explicitly to install it.
+
+**Install Patch**, **Update Patch** and **Uninstall** run the same checks as
+the command line. Uninstall restores the original files and keeps the backup.
+Uninstall before updating the game itself. For a new version, **Detect Profile**
+appears when a regular signature template is available. It saves verified
+mappings without installing anything.
+
+**Update available** means the local bridge sources or patch settings changed,
+or Star Rail refreshed its menu scripts. The manager does not fetch releases.
+Older installs need one update to record a revision. Manage the separate
+ZZZ plugin in PlayCover. Remove it before installing the bridge.
+
 ## ZZZ PlayCover plugin
 
 PlayCover builds with **Custom Plugins** (4.0 pre-release or newer) can load a

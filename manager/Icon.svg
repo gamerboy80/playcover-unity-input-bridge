@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x2="0.35" y2="1">
+      <stop stop-color="#46ceff"/>
+      <stop offset=".52" stop-color="#2870ed"/>
+      <stop offset="1" stop-color="#4733bd"/>
+    </linearGradient>
+    <linearGradient id="keys" x2="0" y2="1">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="#dbeaff"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="108" width="824" height="824" rx="190" fill="#132c70" opacity=".22"/>
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#tile)"/>
+  <path fill="#142a8d" opacity=".42" d="M374 334Q250 334 222 490L190 659Q177 807 304 760L418 659H606L720 760Q847 807 834 659L802 490Q774 334 650 334Z"/>
+  <path fill="url(#keys)" d="M374 314Q250 314 222 470L190 639Q177 787 304 740L418 639H606L720 740Q847 787 834 639L802 470Q774 314 650 314Z"/>
+  <path stroke="#2443ab" stroke-width="48" stroke-linecap="round" d="M302 485H438M370 417V553"/>
+  <path stroke="#16846d" fill="none" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M572 484L631 543L739 418"/>
+</svg>
