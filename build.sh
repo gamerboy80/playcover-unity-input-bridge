@@ -26,7 +26,9 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 
 # Validate before using the ID as a path component.
 step='checking the selected game profile'
-profile=$(python3 -c 'import sys; from profiles import load_profile; print(load_profile(sys.argv[1])["id"])' "$profile")
+selection=$(python3 -c 'import sys; from profiles import load_profile; p=load_profile(sys.argv[1]); print(p["id"],p["bridge"]["backend"].split("-")[0])' "$profile")
+profile=${selection% *}
+engine=${selection##* }
 printf 'Using profile %s.\n' "$profile"
 
 build_dir="build/$profile"
@@ -45,18 +47,19 @@ step='compiling the input bridge'
 printf 'Compiling the input bridge...\n'
 set -- -target arm64-apple-ios15.0-macabi -isysroot "$sdk" \
   -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
-  -I"$build_dir" -fobjc-arc -Wall -Wextra -Werror
+  -I"$build_dir" -Isrc/host -fobjc-arc -Wall -Wextra -Werror
 if [ -n "$plugin" ]; then
-  xcrun clang++ "$@" -std=c++20 -O2 -fvisibility=hidden -c src/ZZZResolver.mm -o "$build_dir/ZZZResolver.o"
-  set -- "$@" -DZZZ_PLAYCOVER_PLUGIN -fvisibility=hidden src/ZZZPlugin.m "$build_dir/ZZZResolver.o" -lc++
+  xcrun clang++ "$@" -std=c++20 -O2 -fvisibility=hidden -c plugins/zzz/ZZZResolver.mm -o "$build_dir/ZZZResolver.o"
+  set -- "$@" -Iplugins/zzz -fvisibility=hidden plugins/zzz/ZZZPlugin.m "$build_dir/ZZZResolver.o" -lc++
   install_name="@rpath/$library.dylib"
 else
+  set -- "$@" -Isrc/"$engine"
   install_name="@executable_path/Frameworks/$library.dylib"
 fi
 xcrun clang "$@" -dynamiclib -install_name "$install_name" \
   -F"$sdk/System/iOSSupport/System/Library/Frameworks" -L"$sdk/System/iOSSupport/usr/lib" \
   -framework Foundation -framework UIKit -framework CoreGraphics \
-  src/NativeInputBridge.m -o "$build_dir/$library.dylib"
+  src/"$engine"/NativeInputBridge.m -o "$build_dir/$library.dylib"
 
 step='signing and verifying the input bridge'
 printf 'Signing and checking the build...\n'

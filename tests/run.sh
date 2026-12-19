@@ -9,7 +9,7 @@ appkit="-fobjc-arc $warnings -framework AppKit"
 
 python3 profiles.py zzz build/ZZZTestProfile.h --playcover-plugin
 xcrun clang++ $catalyst -std=c++20 -O2 -fobjc-arc $warnings -Ibuild \
-    -c src/ZZZResolver.mm -o build/test-zzz-resolver.o
+    -c plugins/zzz/ZZZResolver.mm -o build/test-zzz-resolver.o
 xcrun clang $catalyst -fobjc-arc $warnings -framework Foundation -lc++ \
     tests/zzz-resolver.m build/test-zzz-resolver.o -o build/test-zzz-resolver
 build/test-zzz-resolver
@@ -22,7 +22,7 @@ xcrun clang $catalyst -iframework "$sdk/System/iOSSupport/System/Library/Framewo
     -fobjc-arc $warnings -framework Foundation -framework UIKit tests/text-input.m -o build/test-text-input
 build/test-text-input
 
-for name in scroll mouse-presence; do
+for name in scroll mouse-presence unreal-input; do
     xcrun clang $warnings tests/$name.c -o build/test-$name
     build/test-$name
 done

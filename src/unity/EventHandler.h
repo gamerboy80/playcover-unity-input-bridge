@@ -1,13 +1,7 @@
 // Shared event handling; included after the host and backend callbacks.
 #pragma once
 
-// AppKit NSEventType values; AppKit is resolved at runtime in the host.
-enum {
-    EventLeftMouseDown = 1, EventLeftMouseUp = 2, EventRightMouseDown = 3, EventRightMouseUp = 4,
-    EventMouseMoved = 5, EventLeftMouseDragged = 6, EventRightMouseDragged = 7,
-    EventKeyDown = 10, EventKeyUp = 11, EventFlagsChanged = 12, EventScrollWheel = 22,
-    EventOtherMouseDown = 25, EventOtherMouseUp = 26, EventOtherMouseDragged = 27,
-};
+#include "../host/EventTypes.h"
 
 static uint8_t nativeKeys[32];
 
@@ -37,7 +31,7 @@ static void releaseInput(void) {
     setCapture(NO);
 }
 
-static id forwardNativeEvent(ZZZHostEvent *event, NSUInteger type) {
+static id forwardNativeEvent(BridgeHostEvent *event, NSUInteger type) {
     releaseInput();
     if (type == EventKeyDown) setNativeKey(event.keyCode, YES);
     else if (type == EventKeyUp) setNativeKey(event.keyCode, NO);
@@ -55,7 +49,7 @@ static BOOL isButtonDown(NSUInteger type) {
     return type==EventLeftMouseDown || type==EventRightMouseDown || type==EventOtherMouseDown;
 }
 
-static id handleEvent(ZZZHostEvent *event) {
+static id handleEvent(BridgeHostEvent *event) {
     if (!ready) return event;
     NSUInteger type=event.type, flags=event.modifierFlags;
     BOOL motion=type==EventMouseMoved || type==EventLeftMouseDragged ||
@@ -102,7 +96,7 @@ static id handleEvent(ZZZHostEvent *event) {
     // Let the native UI own the complete down/drag/up sequence in menus.
     if (!captured && (button || (motion && type!=EventMouseMoved))) return event;
 #endif
-    ZZZHostEvent *view=[window contentView];
+    BridgeHostEvent *view=[window contentView];
     CGRect bounds=view.bounds;
     int width=((int (*)(void))(slide+GameScreenWidth))();
     int height=((int (*)(void))(slide+GameScreenHeight))();
@@ -126,8 +120,8 @@ static id handleEvent(ZZZHostEvent *event) {
         if (precise && (event.phase & (1u | 16u))) {
             scrollRemainderX=scrollRemainderY=0;
         }
-        mouseState.sx=unityScroll(&scrollRemainderX, event.scrollingDeltaX, precise);
-        mouseState.sy=unityScroll(&scrollRemainderY, event.scrollingDeltaY, precise);
+        mouseState.sx=wheelUnits(&scrollRemainderX, event.scrollingDeltaX, precise);
+        mouseState.sy=wheelUnits(&scrollRemainderY, event.scrollingDeltaY, precise);
         if (precise && (event.phase & (8u | 16u))) {
             scrollRemainderX=scrollRemainderY=0;
         }

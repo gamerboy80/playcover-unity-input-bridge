@@ -1,4 +1,4 @@
-#import "../src/ZZZPlugin.m"
+#import "../plugins/zzz/ZZZPlugin.m"
 #include <assert.h>
 
 // Keep test instructions on their own page while their execute permission is suspended.

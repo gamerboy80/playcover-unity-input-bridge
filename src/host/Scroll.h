@@ -1,10 +1,10 @@
-#ifndef ZZZ_SCROLL_H
-#define ZZZ_SCROLL_H
+#ifndef BRIDGE_SCROLL_H
+#define BRIDGE_SCROLL_H
 #include <math.h>
 
 enum { TrackpadPointsPerStep = 16, WheelUnitsPerStep = 120 };
 
-static inline float unityScroll(double *remainder, double delta, int precise) {
+static inline float wheelUnits(double *remainder, double delta, int precise) {
     if (!isfinite(delta)) return 0;
     if (!precise) return (float)(delta * WheelUnitsPerStep);
     *remainder += delta;

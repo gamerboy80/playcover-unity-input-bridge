@@ -141,7 +141,7 @@ class PatchTests(unittest.TestCase):
             self.assertEqual({p: state['original'][p] for p in module.signature_hashes(backup)},
                              module.signature_hashes(backup))
             self.assertFalse((backup / binary).exists())
-            self.assertEqual(module.hashlib.sha256(module.original_framework(app, profile, local)).hexdigest(), backup_hash)
+            self.assertEqual(module.hashlib.sha256(module.original_binary(app, profile, local)).hexdigest(), backup_hash)
 
     def test_status_labels(self):
         for name in ('zzz', 'hsr', 'zzz-test', 'hsr-test'):

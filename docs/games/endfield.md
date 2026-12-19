@@ -1,5 +1,7 @@
 # Arknights: Endfield 1.7.2
 
+**Left click doesn’t work** according to user testing. The cause is unknown.
+
 Select the [test profile](../../profiles/com.gryphline.endfield.ios-1.7.2.json)
 explicitly with `--profile endfield`. The executable is `Endfield` in bundle
 `com.gryphline.endfield.ios`.
@@ -169,8 +171,8 @@ slots are recovered by the resolver in tests.
 
 ## Required runtime validation
 
-Static verification is complete for 1.7.2. No runtime or gameplay result from
-1.6.3 is inherited by this profile. Still required on this exact build:
+Static verification passed for 1.7.2. To isolate the reported failure, repeat
+these checks on this exact build.
 
 - launch with the three framework edits and confirm DeviceInfo input mode `0`;
 - verify Input System Keyboard and Mouse device creation, resolved class statics

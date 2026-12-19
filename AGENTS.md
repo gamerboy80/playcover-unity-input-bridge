@@ -1,11 +1,23 @@
 # Contributor and automation guide
 
 This repository contains exact-build input bridges and patch profiles for
-selected Unity games running under PlayCover. Changes to native addresses,
-object layouts or instruction bytes require evidence from the target game build.
+selected Unity and Unreal Engine games running under PlayCover. Changes to
+native addresses, object layouts or instruction bytes require evidence from
+the target game build.
 
 Before changing address-dependent behavior, review the [README](README.md),
 [porting guide](docs/porting.md), selected profile and relevant analysis notes.
+
+## Profile requirements
+
+Every game profile must meet both requirements before it is complete.
+
+1. The game plays like its PC version with native desktop keyboard and mouse
+   input, including gameplay, camera controls and clickable menus.
+2. The game uses its desktop UI, including the HUD, menus and input prompts.
+
+Verify both in the game with PlayCover keymapping disabled. Record gaps in
+the profile and game notes. Keep new profiles test-only until both work.
 
 ## Repository layout
 
@@ -21,23 +33,15 @@ Before changing address-dependent behavior, review the [README](README.md),
 - `signatures.py`, `signatures/*.json`: metadata discovery, native signatures,
   field extraction and cross-checks for automatic version detection. Generated
   profiles and resolution evidence stay under `.local/profiles/`.
-- `src/NativeInputBridge.m`: shared AppKit event monitoring, Unity device setup,
-  keyboard/mouse state queueing and cursor capture.
-- `src/LegacyBackend.h`: legacy Unity input backend used by HSR and the
-  initial Endfield research builds.
-- `src/InputSystemStatics.h`: flat or per-class static storage for Input System
-  devices. Endfield uses separate IL2CPP class storage; ZZZ uses flat storage.
-- `src/InputState.h`, `src/Scroll.h`, `src/NativeWheel.h`, `src/KeyMap.h`,
-  `src/Capture.h` and `src/MousePresence.h`: shared event and state handling.
-- `src/TextInput.h` and `src/PointerLock.h`: UIKit text-focus detection and
-  restoring Unity's pointer lock around PlayTools.
-- `src/ZZZPlugin.m`, `src/ZZZResolver.mm`: the ZZZ PlayCover plugin, which
-  resolves the ZZZ signature contract in-process and patches UnityFramework in
-  memory. Its resolver mirrors the ZZZ subset of `signatures.py`; change both
-  together.
-- `src/EventRouting.h`: game-window and native text-responder filtering.
-- `src/EventHandler.h`: shared event dispatch, input release and modifier handling;
-  tested with fake host events and backend callbacks.
+- `src/host/`: shared Catalyst/AppKit window routing, text focus, capture,
+  scroll conversion, event monitoring and Mach-O image identity.
+- `src/unity/`: installed Unity bridge startup, Input System device setup,
+  legacy callbacks, key mapping, pointer lock and event dispatch.
+- `src/unreal/`: iOS platform input polling, keyboard registration and
+  game-thread event delivery. See [Silver Palace](docs/games/silver-palace.md).
+- `plugins/zzz/`: standalone PlayCover plugin startup, generated bindings,
+  resolver and in-memory patching. Its resolver mirrors the ZZZ subset of
+  `signatures.py`. Change both together.
 - `patch.py`, `build.sh`: profile selection, binary editing, Mach-O linking,
   signing, backup, rollback, status and restoration.
 - `backups.py`: compressed reverse diffs of the original Unity framework.
@@ -92,7 +96,7 @@ window/view checks require WindowServer access and are skipped in headless
 environments. Installer tests use synthetic app bundles and mocked signing;
 they do not validate installation into a real game.
 
-For a new profile, verify the original framework hash and every expected byte
+For a new profile, verify the original target binary hash and every expected byte
 range, inspect the generated header and complete the staged runtime checks in
 the [porting guide](docs/porting.md). Record hardware outcomes separately from
 synthetic event results. Nonzero input state alone does not prove gameplay
@@ -106,5 +110,6 @@ disassembly bounded to relevant address ranges.
 
 See the [supported builds table](README.md#supported-builds) for current profiles
 and validation status. Build-specific evidence lives in the
-[ZZZ](docs/games/zzz.md), [HSR](docs/games/hsr.md), and
-[Endfield](docs/games/endfield.md) analysis notes.
+[ZZZ](docs/games/zzz.md), [HSR](docs/games/hsr.md),
+[Endfield](docs/games/endfield.md) and [Silver Palace](docs/games/silver-palace.md)
+analysis notes.

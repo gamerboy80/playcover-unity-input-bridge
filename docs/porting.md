@@ -1,6 +1,6 @@
 # Porting to another build or game
 
-All three games share one AppKit host. The profile selects the game-facing
+The engines share one AppKit host. The profile selects the game-facing
 backend with `bridge.backend`. ZZZ uses the Input System contract below.
 [HSR](games/hsr.md#backend) uses `unity-legacy-v1`. [Endfield](games/endfield.md)
 combines both and uses per-class static storage.
@@ -9,6 +9,31 @@ See the README for [installation](../README.md#apply-a-profile) and
 [recovery](../README.md#backups-and-recovery). Each profile supports one
 installation at a time. For compatible updates, try [automatic detection](signatures.md)
 before mapping a build manually.
+
+## Unreal iOS
+
+The `unreal-ios-v1` backend supports a monolithic executable. Omit
+`framework_binary`, hash the complete installed executable and record its
+UUID. Verify the poll slot and target, interface vtable, handler, native
+event pairs, key manager ABI and raw motion fields against the new build.
+Trace the engine slot, viewport, world and player controller on the poll
+thread. Verify the cursor flag, pawn and mouse capture modes at login, in
+gameplay and in menus. Identify which game-specific selectors drive the
+desktop layout and keyboard prompts separately from event delivery.
+See [Silver Palace](games/silver-palace.md) for the mapping and validation
+steps. Check the original device registration paths before suppressing
+duplicate input. An Enhanced Input module alone cannot establish ABI
+compatibility or active game bindings. Use an explicit test profile for
+new ports. Automatic Unity metadata detection does not cover Unreal.
+
+For the optional `mac-absolute-file-paths` adapter, reproduce the failed
+absolute open and verify the converter layout against the Silver Palace
+notes. Confirm the inline FString copy has an equivalent native helper,
+and verify the comparison and both branch targets. Record `enabled`,
+the edit's file offset, both byte strings and the `ios_prefix`, `mac_prefix`,
+`copy_string` and `starts_with` VM addresses. Use `src/unreal/paths.py`
+to generate and verify the edit. Test reads and writes for both prefixes,
+on-demand resources and relative paths.
 
 ## Profile format
 
@@ -25,22 +50,22 @@ ports. Keep their backups under `.local/`.
 | `id` | Filename stem starting with a letter or digit. ASCII letters, digits, dots, underscores and hyphens are allowed. |
 | `game`, `version`, `bundle_id`, `executable` | Display name and exact Info.plist identity (`CFBundleShortVersionString`, `CFBundleIdentifier`, `CFBundleExecutable`). |
 | `architecture` | Currently only thin arm64 Catalyst is supported. |
-| `framework_binary` | Bundle-relative `Frameworks/<name>.framework/<name>`. |
-| `original_sha256` | Full original decrypted framework hash, before patches/signing. |
-| `patches` | List of named fixed-length edits to that framework. An empty list is allowed if no byte edits are needed. |
-| `bridge` | The selected ABI, image suffix, expected payload size, addresses and fields described below. |
+| `framework_binary` | For Unity, bundle-relative `Frameworks/<name>.framework/<name>`. |
+| `original_sha256` | Full original framework or main executable hash before patching. |
+| `patches` | List of named fixed-length edits to that binary. An empty list is allowed if no byte edits are needed. |
+| `bridge` | The selected backend, its image identity, addresses, fields and layout settings. |
 | `validation` | Physical keyboard/mouse and trackpad results, plus analysis-note location. Record failures and untested behavior explicitly. |
 
 Each byte edit has `name`, `reason`, `file_offset`, `expected`, and `replacement`.
 Offsets are hexadecimal strings; bytes are hexadecimal pairs without spaces.
 The loader rejects unequal lengths, overlaps and unaligned arm64 edits. The
 installer first verifies the whole original hash, then every expected byte range.
-Only the explicit replacement ranges may change before signing.
+Before signing, only the explicit instruction ranges and the bridge load command may change.
 
 See the [ZZZ profile](../profiles/com.HoYoverse.Nap-3.4.0.json) for an example.
 A matching function prologue alone cannot identify a patch site.
 
-## Shared backend contract
+## Unity Input System contract
 
 `bridge.backend = "unity-input-system-v1"` names this repository's verified ABI
 contract; it is not a claim that every Input System 1.x release is interchangeable.
@@ -128,8 +153,8 @@ Check for duplicate clicks, key actions and scrolling.
 ## Analysis and validation workflow
 
 1. Start from an unmodified decrypted app. Record its bundle identity, executable,
-   architecture, framework SHA-256 and Mach-O segment mapping. Keep originals local.
-2. Locate the PC input selector and establish its enum/behavior independently.
+   architecture, target binary SHA-256 and Mach-O segment mapping. Keep originals local.
+2. Trace the platform input path and any PC input selector. Verify its behavior.
    Record expected instructions and fixed-length replacement. Use bounded
    disassembly; matching an obfuscated name or prologue is not sufficient evidence.
 3. Recover every backend method and field in the table. Use metadata, cross

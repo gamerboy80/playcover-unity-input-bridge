@@ -10,6 +10,7 @@ PROFILE_DIRECTORIES = ('profiles', 'profiles/archive', '.local/profiles')
 DEFAULT_PROFILE = 'com.HoYoverse.Nap-3.4.0'
 PROFILE_ALIASES = {
     'zzz': DEFAULT_PROFILE,
+    'silver-palace': 'com.elementagames.silverpalace.apple-1001.0.1',
     'zzz-3.3.0': 'com.HoYoverse.Nap-3.3.0',
     'zzz-3.4.0': DEFAULT_PROFILE,
     'zzz-3.3.1': 'com.HoYoverse.Nap-3.3.1',
@@ -82,11 +83,6 @@ def validate(data, profile_id):
     require(data['executable'] not in ('.', '..') and '/' not in data['executable'],
             'Executable must be a bundle-root filename')
     require(data['architecture'] == 'arm64', 'Only arm64 Catalyst is implemented')
-    binary = PurePosixPath(data['framework_binary'])
-    require(not binary.is_absolute() and '..' not in binary.parts and
-            len(binary.parts) == 3 and binary.parts[0] == 'Frameworks' and
-            binary.parts[1].endswith('.framework') and
-            binary.parts[2] == binary.parts[1][:-10], 'Invalid framework binary path')
     require(re.fullmatch(r'[0-9a-f]{64}', data['original_sha256']), 'Invalid original SHA-256')
     require(type(data.get('luau_discovery', False)) is bool, 'Invalid Luau discovery flag')
     if 'luau' in data:
@@ -98,6 +94,13 @@ def validate(data, profile_id):
         require(patch['name'] and patch['name'] not in names and patch['reason'],
                 'Patches need unique names and reasons')
         names.add(patch['name'])
+        if 'enabled' in patch or patch['name'] == 'mac-absolute-file-paths':
+            require(data['bridge']['backend'] == 'unreal-ios-v1' and
+                    patch['name'] == 'mac-absolute-file-paths' and type(patch.get('enabled')) is bool,
+                    'Only the Unreal path adapter accepts a boolean enabled flag')
+            for key in ('ios_prefix', 'mac_prefix', 'copy_string', 'starts_with'):
+                require(hex_number(patch.get(key)) % (2 if key.endswith('_prefix') else 4) == 0,
+                        'Unaligned Unreal path address')
         offset = hex_number(patch['file_offset'])
         for key in ('expected', 'replacement'):
             require(isinstance(patch[key], str) and
@@ -108,6 +111,78 @@ def validate(data, profile_id):
         ranges.append((offset, offset + len(expected)))
     ranges.sort()
     require(all(a[1] <= b[0] for a, b in zip(ranges, ranges[1:])), 'Overlapping patches')
+    require(all(isinstance(data['validation'][key], str) and data['validation'][key]
+                for key in ('keyboard_mouse', 'trackpad', 'evidence')), 'Missing validation notes')
+    evidence = Path(data['validation']['evidence'])
+    require(not evidence.is_absolute() and '..' not in evidence.parts and
+            (Path(__file__).resolve().parent / evidence).is_file(),
+            'Profile evidence must point to an existing repository document')
+    if data['bridge']['backend'] == 'unreal-ios-v1':
+        validate_unreal(data)
+    else:
+        validate_unity(data)
+    return data
+
+
+def validate_unreal(data):
+    require('framework_binary' not in data and 'luau' not in data and not data.get('luau_discovery'),
+            'Unreal iOS expects a standalone executable')
+    bridge = data['bridge']
+    settings = {'backend', 'uuid', 'addresses', 'fields'}
+    require(set(bridge) == settings, 'Invalid Unreal bridge settings')
+    require(re.fullmatch(r'[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}', bridge['uuid']),
+            'Invalid executable UUID')
+    pointers = {'PollSlot', 'InputVTable', 'EngineSlot'}
+    functions = {'PollGameDeviceState', 'DispatchEvent', 'GetKeyManager', 'MakeName', 'ResolveKey',
+                 'InsertKey', 'FirstPlayerController'}
+    require(set(bridge['addresses']) == pointers | functions, 'Unexpected/missing Unreal addresses')
+    for name, value in bridge['addresses'].items():
+        address = hex_number(value)
+        require(address > 0 and address % (8 if name in pointers else 4) == 0, f'Invalid address: {name}')
+    fields = {name: hex_number(value) for name, value in bridge['fields'].items()}
+    require(set(fields) == {'InputInterface', 'MessageHandler', 'MouseX', 'MouseY', 'Wheel', 'MouseConnected',
+                            'GameViewport', 'World', 'MouseCaptureMode', 'Pawn', 'CursorFlags'},
+            'Unexpected/missing Unreal fields')
+    require(all(0 < value < 65536 for value in fields.values()) and
+            all(fields[name] % 8 == 0 for name in ('InputInterface', 'MessageHandler', 'GameViewport', 'World', 'Pawn')) and
+            fields['MouseX'] % 4 == 0 and
+            fields['MessageHandler'] + 8 <= fields['MouseX'] and
+            [fields[name] - fields['MouseX'] for name in ('MouseY', 'Wheel', 'MouseConnected')] == [4, 8, 12],
+            'Invalid Unreal input layout')
+
+
+def verify_unreal_image(image, profile):
+    bridge = profile['bridge']
+    require(image.uuid == bridge['uuid'], 'Unexpected Unreal executable UUID')
+    for name, value in bridge['addresses'].items():
+        address = hex_number(value)
+        if name in ('PollSlot', 'InputVTable'):
+            image.file(address, 8, '__DATA_CONST')
+        elif name == 'EngineSlot':
+            require(any(segment == '__DATA' and vm <= address and address + 8 <= vm + size
+                        for segment, vm, size, _, _ in image.segments), f'Invalid Unreal global: {name}')
+        else:
+            require(image.code(address) and address in image.function_set, f'Invalid Unreal function: {name}')
+    for offset, expected, _ in instruction_patches(profile):
+        start = image.vm(offset)
+        require(image.code(start) and image.code(start + len(expected) - 4),
+                'Unreal instruction edit outside executable code')
+    for edit in profile['patches']:
+        if edit.get('name') == 'mac-absolute-file-paths' and edit['enabled']:
+            from src.unreal.paths import path_edit
+            words = path_edit(image, hex_number(edit['file_offset']),
+                              hex_number(edit['ios_prefix']), hex_number(edit['mac_prefix']),
+                              hex_number(edit['copy_string']), hex_number(edit['starts_with']))
+            require(words == (bytes.fromhex(edit['expected']), bytes.fromhex(edit['replacement'])),
+                    'Unreal path adapter does not match the reviewed instructions')
+
+
+def validate_unity(data):
+    binary = PurePosixPath(data['framework_binary'])
+    require(not binary.is_absolute() and '..' not in binary.parts and
+            len(binary.parts) == 3 and binary.parts[0] == 'Frameworks' and
+            binary.parts[1].endswith('.framework') and
+            binary.parts[2] == binary.parts[1][:-10], 'Invalid framework binary path')
     bridge = data['bridge']
     require(bridge['backend'] in ('unity-input-system-v1','unity-legacy-v1'), 'Unsupported bridge backend')
     legacy = bridge['backend'] == 'unity-legacy-v1'
@@ -156,17 +231,10 @@ def validate(data, profile_id):
                 require(number % 4 == 0, f'Unaligned address: {name}')
                 if name.endswith('Slot'):
                     require(number % 8 == 0, 'Unaligned mouse presence callback slot')
-    require(all(isinstance(data['validation'][key], str) and data['validation'][key]
-                for key in ('keyboard_mouse', 'trackpad', 'evidence')), 'Missing validation notes')
-    evidence = Path(data['validation']['evidence'])
-    require(not evidence.is_absolute() and '..' not in evidence.parts and
-            (Path(__file__).resolve().parent / evidence).is_file(),
-            'Profile evidence must point to an existing repository document')
     camera_names = ('CameraManagerType', 'CameraInput', 'CameraStaticOffset')
     camera_values = [int(bridge['addresses'].get(name, '0x0'), 16) for name in camera_names]
     require(all(camera_values) or not any(camera_values), 'Camera input requires the complete verified mapping')
     require(not any(camera_values) or typed, 'Camera input requires per-class static storage')
-    return data
 
 
 def load_profile(profile_id=DEFAULT_PROFILE):
@@ -184,8 +252,9 @@ def load_profile(profile_id=DEFAULT_PROFILE):
     except json.JSONDecodeError as error:
         raise RuntimeError(f"Profile '{profile_id}' contains invalid JSON: {error}") from error
     try:
-        for name in RETIRED_ADDRESSES:
-            data['bridge']['addresses'].pop(name, None)
+        if data['bridge']['backend'] in ('unity-input-system-v1', 'unity-legacy-v1'):
+            for name in RETIRED_ADDRESSES:
+                data['bridge']['addresses'].pop(name, None)
         return validate(data, profile_id)
     except (KeyError, TypeError, ValueError) as error:
         raise RuntimeError(f"Profile '{profile_id}' is incomplete or invalid: {error}") from error
@@ -239,15 +308,37 @@ def profile_paths(root=None):
 
 def instruction_patches(profile):
     return [(hex_number(p['file_offset']), bytes.fromhex(p['expected']), bytes.fromhex(p['replacement']))
-            for p in profile['patches']]
+            for p in profile['patches'] if p.get('enabled', True)]
 
 
 def generate_header(profile, playcover_plugin=False):
     bridge = profile['bridge']
     lines = ['// Generated from ' + profile['id'] + '.json; do not edit.', '#pragma once']
     for name, value in (('ProfileID', profile['id']), ('BundleID', profile['bundle_id']),
-                        ('Version', profile['version']), ('ImageSuffix', bridge['image_suffix'])):
+                        ('Version', profile['version'])):
         lines.append(f'#define Game{name} {json.dumps(value)}')
+    addresses = bridge['addresses']
+    if bridge['backend'] == 'unreal-ios-v1':
+        lines.append(f'#define GameExecutable {json.dumps(profile["executable"])}')
+        lines.append(f'#define GameUUID {json.dumps(bridge["uuid"])}')
+    else:
+        lines.extend(unity_settings(bridge))
+        addresses = {**dict.fromkeys(OPTIONAL_ADDRESSES, '0x0'), **addresses}
+    constants = [(prefix + name, hex_number(value))
+                 for prefix, group in (('Game', addresses), ('GameField', bridge['fields']))
+                 for name, value in sorted(group.items())]
+    if playcover_plugin:
+        from plugins.zzz.generate import generate_bindings
+        require(profile['id'] == DEFAULT_PROFILE, 'The standalone plugin requires the regular ZZZ profile')
+        lines.extend(generate_bindings(constants))
+    else:
+        lines.extend(f'#define {name} {value:#x}ULL' for name, value in constants)
+    return '\n'.join(lines) + '\n'
+
+
+def unity_settings(bridge):
+    lines = []
+    lines.append(f'#define GameImageSuffix {json.dumps(bridge["image_suffix"])}')
     lines.append(f'#define GameLegacyBackend {int(bridge["backend"] == "unity-legacy-v1")}')
     lines.append(f'#define GameLegacySupplement {int(bridge.get("legacy_input", False))}')
     lines.append(f'#define GameNativeMenuButtons {int(bridge.get("native_menu_buttons", False))}')
@@ -262,33 +353,17 @@ def generate_header(profile, playcover_plugin=False):
         for role, default in (('x', 'Mouse X'), ('y', 'Mouse Y'), ('scroll', 'Mouse ScrollWheel')):
             label=bridge.get('legacy_axes', {}).get(role, default)
             lines.append(f'#define GameLegacyAxis{role.title()}Name {json.dumps(label)}')
-    bindings = []
-    for group, prefix in (('addresses', 'Game'), ('fields', 'GameField')):
-        values = dict(bridge[group])
-        if group == 'addresses':
-            values = {**dict.fromkeys(OPTIONAL_ADDRESSES, '0x0'), **values}
-        for name, value in sorted(values.items()):
-            if playcover_plugin and hex_number(value):
-                lines.append(f'static uintptr_t {prefix}{name};')
-                bindings.append((prefix + name, ('Field' if group == 'fields' else '') + name))
-            else:
-                lines.append(f'#define {prefix}{name} {hex_number(value):#x}ULL')
-    if playcover_plugin:
-        lines.append('static BOOL loadZZZBindings(NSDictionary<NSString *, NSNumber *> *resolved) {')
-        for variable, key in bindings:
-            lines.append(f'    if (!({variable} = resolved[@"{key}"].unsignedLongLongValue)) return NO;')
-        lines.extend(['    return YES;', '}'])
-    return '\n'.join(lines) + '\n'
+    return lines
 
 
 if __name__ == '__main__':
     try:
         profile = load_profile(sys.argv[1])
         plugin = sys.argv[3:] == ['--playcover-plugin']
-        Path(sys.argv[2]).write_text(generate_header(profile, plugin))
+        output = Path(sys.argv[2])
+        output.write_text(generate_header(profile, plugin))
         if plugin:
-            contract = ROOT / 'signatures' / (profile['bundle_id'] + '.json')
-            literal = json.dumps(json.dumps(json.loads(contract.read_text()), separators=(',', ':')))
-            Path(sys.argv[2]).with_name('ZZZContract.h').write_text(f'static const char ZZZContract[] = {literal};\n')
+            from plugins.zzz.generate import write_contract
+            write_contract(ROOT / 'signatures' / (profile['bundle_id'] + '.json'), output)
     except (RuntimeError, OSError, IndexError) as error:
         raise SystemExit(f'Could not prepare the profile settings: {error}')

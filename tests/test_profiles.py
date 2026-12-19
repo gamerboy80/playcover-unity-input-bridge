@@ -10,6 +10,47 @@ from profiles import ROOT, generate_header, load_profile, validate, select_profi
 
 
 class ProfileTests(unittest.TestCase):
+    def test_unreal_path_toggle_only_changes_filename_edit(self):
+        profile = load_profile('silver-palace')
+        edit = next(p for p in profile['patches'] if p['name'] == 'mac-absolute-file-paths')
+        edit['enabled'] = True
+        enabled = module.instruction_patches(profile)
+        edit['enabled'] = False
+        validate(profile, profile['id'])
+        enabled.remove((int(edit['file_offset'], 16), bytes.fromhex(edit['expected']),
+                        bytes.fromhex(edit['replacement'])))
+        self.assertEqual(module.instruction_patches(profile), enabled)
+        edit['enabled'] = 'false'
+        with self.assertRaisesRegex(RuntimeError, 'boolean enabled'):
+            validate(profile, profile['id'])
+
+    def test_unreal_path_literals_and_page_displacements(self):
+        from src.unreal.paths import path_edit
+        image = unittest.mock.Mock()
+        image.vm.return_value = 0x100002010
+        image.file.side_effect = lambda vm, size, segment: {0x100001100: 160, 0x100004200: 176}[vm]
+        image.data = bytearray(200)
+        image.function_set = {0x100002100, 0x100002200}
+        image.data[160:170] = '/var/'.encode('utf-16le')
+        image.data[176:190] = '/Users/'.encode('utf-16le')
+        image.data[0x64:0x84] = bytes.fromhex(
+            'e1fffff021000491e0830191a2008052 230080525e000094e0020034e83340f9')
+
+        def plan():
+            return path_edit(image, 0, 0x100001100, 0x100004200, 0x100002100, 0x100002200)
+
+        old, new = plan()
+        self.assertEqual(len(old), 40)
+        self.assertEqual(new.hex(), 'e08301913b000094010000d021000891e0830191e2008052'
+                                    '23008052750000940003003506000014')
+        image.data[0x64] ^= 1
+        with self.assertRaisesRegex(RuntimeError, 'iOS prefix check'):
+            plan()
+        image.data[0x64] ^= 1
+        image.data[176] = 0
+        with self.assertRaisesRegex(RuntimeError, 'path prefix'):
+            plan()
+
     def test_all_profiles_validate_and_generate_named_constants(self):
         for path in (ROOT / 'profiles').rglob('*.json'):
             with self.subTest(profile=path.stem):
@@ -19,12 +60,31 @@ class ProfileTests(unittest.TestCase):
                 if profile['bridge']['backend']=='unity-input-system-v1':
                     self.assertIn('#define GameMouseMakeCurrent ', header)
                     self.assertIn('#define GameFieldMouseScroll ', header)
+                elif profile['bridge']['backend']=='unreal-ios-v1':
+                    self.assertIn('#define GamePollSlot ', header)
+                    self.assertNotIn('GameStatics', header)
                 else:
                     self.assertIn('#define GameKeySlot ', header)
                     self.assertIn('#define GameLegacyScrollUnitsPerStep ' +
                                   str(profile['bridge']['scroll_units_per_step']), header)
                     self.assertIn('#define GameLegacyBackend 1', header)
                 self.assertEqual(header, generate_header(profile))
+
+    def test_unreal_profile_requires_selection_and_exact_layout(self):
+        p = load_profile('silver-palace')
+        info = dict(CFBundleIdentifier=p['bundle_id'], CFBundleShortVersionString=p['version'],
+                    CFBundleExecutable=p['executable'])
+        with self.assertRaises(module.NoMatchingProfile):
+            select_profile(info)
+        self.assertEqual(select_profile(info, 'silver-palace'), p)
+        for mutate in (lambda b: b.update(uuid='bad'),
+                       lambda b: b['addresses'].pop('DispatchEvent'),
+                       lambda b: b['addresses'].update(PollSlot='0x1004'),
+                       lambda b: b['fields'].update(Wheel=b['fields']['MouseY'])):
+            invalid = copy.deepcopy(p)
+            mutate(invalid['bridge'])
+            with self.assertRaises(RuntimeError):
+                validate(invalid, invalid['id'])
 
     def test_app_selection_aliases_and_mismatches(self):
         for alias in ('hsr', 'zzz-3.3.0'):

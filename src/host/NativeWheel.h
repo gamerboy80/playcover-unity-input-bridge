@@ -1,11 +1,11 @@
-#ifndef ZZZ_NATIVE_WHEEL_H
-#define ZZZ_NATIVE_WHEEL_H
+#ifndef BRIDGE_NATIVE_WHEEL_H
+#define BRIDGE_NATIVE_WHEEL_H
 #include <stdint.h>
 #include <CoreGraphics/CGGeometry.h>
 #include "Scroll.h"
 #import <Foundation/Foundation.h>
 
-@interface NSObject (ZZZWheelWindowBinding)
+@interface NSObject (BridgeWheelWindowBinding)
 - (id)_eventRelativeToWindow:(id)window;
 - (id)window;
 - (id)contentView;

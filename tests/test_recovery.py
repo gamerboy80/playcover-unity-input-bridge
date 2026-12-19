@@ -2,6 +2,9 @@ import contextlib
 import copy
 import io
 import json
+import plistlib
+import struct
+import uuid
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import test_patch as fixtures
+from test_signatures import fixture_image
 from profiles import load_profile, validate
 
 module = fixtures.module
@@ -39,6 +43,56 @@ class RecoveryTests(unittest.TestCase):
 
     def install(self):
         module.install(self.app, self.profile, self.local)
+
+    def test_executable_only_profile_update_and_restore(self):
+        profile = load_profile('silver-palace')
+        main = self.app / profile['executable']
+        (self.app / self.profile['executable']).rename(main)
+        original = fixture_image()
+        struct.pack_into('<II', original, 16, 5, 336)
+        struct.pack_into('<16s', original, 192, b'__DATA_CONST')
+        struct.pack_into('<II16s', original, 272, 0x1b, 24, uuid.UUID(profile['bridge']['uuid']).bytes)
+        struct.pack_into('<II16s4Q4I', original, 296, 0x19, 72, b'__DATA',
+                         0x30000000, 4096, 0, 0, 3, 3, 0, 0)
+        main.write_bytes(original)
+        addresses = profile['bridge']['addresses']
+        for key in addresses:
+            addresses[key] = '0x20000100' if key in ('PollSlot', 'InputVTable') else '0x10000220'
+        addresses['EngineSlot'] = '0x30000010'
+        profile['original_sha256'] = module.digest(main)
+        profile['patches'] = [dict(file_offset='0x204', expected='00000000', replacement='01020304')]
+        info = dict(CFBundleIdentifier=profile['bundle_id'], CFBundleShortVersionString=profile['version'],
+                    CFBundleExecutable=main.name)
+        (self.app / 'Info.plist').write_bytes(plistlib.dumps(info))
+        bridge = self.bridge.parent.with_name(profile['id']) / self.bridge.name
+        bridge.parent.mkdir()
+        self.bridge.rename(bridge)
+        self.profile = profile
+        self.local = self.local.with_name(profile['id'])
+        image = module.Image(original)
+        for field, value in (('PollSlot', '0x10000220'), ('DispatchEvent', '0x10000224'),
+                             ('EngineSlot', '0x20000100')):
+            with patch.dict(addresses, {field: value}), self.assertRaises(RuntimeError):
+                module.verify_unreal_image(image, profile)
+        with patch.dict(profile['bridge'], uuid='incorrect'), self.assertRaisesRegex(RuntimeError, 'UUID'):
+            module.verify_unreal_image(image, profile)
+        with patch.dict(profile['patches'][0], file_offset='0x20'), self.assertRaisesRegex(RuntimeError, 'outside'):
+            module.verify_unreal_image(image, profile)
+        self.install()
+        self.assertEqual((self.local / 'original' / main.name).read_bytes(), original)
+        self.assertEqual(main.read_bytes()[516:520], bytes([1, 2, 3, 4]))
+        self.assertTrue(module.has_dylib(main.read_bytes(), module.LOAD_PATH))
+        module.update(self.app, self.state(), profile, self.local)
+        installed = main.read_bytes()
+        # A re-signed executable retaining just the load command has lost the input patch.
+        main.write_bytes(fixtures.add_dylib(original.copy(), module.LOAD_PATH))
+        with patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                self.assertRaises(RuntimeError):
+            module.restore(self.app, self.state(), profile, self.local)
+        main.write_bytes(installed)
+        module.restore(self.app, self.state(), profile, self.local)
+        self.assertEqual(main.read_bytes(), original)
+        self.assertFalse((self.app / module.LIBRARY).exists())
 
     def test_luau_upgrade_and_restore(self):
         self.install()  # Upgrade an existing install without Luau state.
@@ -153,7 +207,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(switched['profile'], requested['id'])
             self.assertEqual(binary.read_bytes(), b'----1234----')
             self.assertEqual((self.app / module.LIBRARY).read_bytes(), b'test profile bridge')
-            self.assertEqual(module.original_framework(self.app, requested, new_local), original)
+            self.assertEqual(module.original_binary(self.app, requested, new_local), original)
             prompt = confirm.call_args.args[0]
             self.assertIn(module.profile_name(self.profile), prompt)
             self.assertIn(requested['id'], prompt)
@@ -217,10 +271,10 @@ class RecoveryTests(unittest.TestCase):
             backup = self.local / 'original' / self.profile['framework_binary']
             self.assertFalse(backup.exists())
             self.assertLess(module.backups.diff_path(backup).stat().st_size, len(original) // 10)
-            self.assertEqual(module.original_framework(self.app, self.profile, self.local), original)
+            self.assertEqual(module.original_binary(self.app, self.profile, self.local), original)
             signature_byte[0] = 3
             module.update(self.app, self.state(), self.profile, self.local)
-            self.assertEqual(module.original_framework(self.app, self.profile, self.local), original)
+            self.assertEqual(module.original_binary(self.app, self.profile, self.local), original)
             signature_byte[0] = 5
             real_replace = module.replace_file
 
@@ -234,7 +288,7 @@ class RecoveryTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     module.update(self.app, self.state(), self.profile, self.local)
             self.assertEqual(self.state()['status'], 'prepared')
-            self.assertEqual(module.original_framework(self.app, self.profile, self.local), original)
+            self.assertEqual(module.original_binary(self.app, self.profile, self.local), original)
             module.restore(self.app, self.state(), self.profile, self.local)
             self.assertEqual(binary.read_bytes(), original)
             self.install()

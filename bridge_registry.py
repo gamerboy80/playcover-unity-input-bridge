@@ -135,7 +135,7 @@ def _refresh_resigned(app, actual, registry, *, reinstall=False):
     return True
 
 
-def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall=False):
+def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall=False, allow_resign=True):
     app = Path(app).resolve()
     root = _root(app, bundle_id, version)
     _check_paths(root)
@@ -181,7 +181,7 @@ def load(app, bundle_id, version, main_relative, create=True, *, allow_reinstall
         signature_names.update(pending.get('planned', {}).get('signatures', {}))
         if set(actual['signatures']) - signature_names:
             raise RuntimeError('Unrecognized signature resources were found.')
-        if not _state_allowed(actual, data) and not _refresh_resigned(app, actual, data):
+        if not _state_allowed(actual, data) and not (allow_resign and _refresh_resigned(app, actual, data)):
             raise RuntimeError('Game executable or signature changed outside a registered bridge install.')
         return data
 

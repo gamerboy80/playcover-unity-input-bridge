@@ -1,5 +1,9 @@
 """Minimal arm64 Mach-O dylib load-command editing for the patch installers."""
+import bisect
 import struct
+from uuid import UUID
+
+from profiles import require
 
 
 def _commands(binary):
@@ -35,6 +39,79 @@ def _commands(binary):
     if pos != end:
         raise RuntimeError('Load command count mismatch')
     return commands, end, first_section
+
+
+class Image:
+    def __init__(self, data):
+        self.data = data
+        self.uuid = None
+        self.segments, self.sections, self.functions = [], {}, []
+        for pos, cmd, size in _commands(data)[0]:
+            if cmd == 0x19:
+                name = data[pos + 8:pos + 24].rstrip(b'\0').decode()
+                vm, length, offset, stored = struct.unpack_from('<4Q', data, pos + 24)
+                require(offset + stored <= len(data), 'Truncated Mach-O segment')
+                self.segments.append((name, vm, length, offset, stored))
+                for i in range(struct.unpack_from('<I', data, pos + 64)[0]):
+                    q = pos + 72 + i * 80
+                    section = data[q:q + 16].rstrip(b'\0').decode()
+                    addr, count, file_offset = struct.unpack_from('<QQI', data, q + 32)
+                    self.sections[(name, section)] = (addr, count, file_offset)
+            elif cmd == 0x1b:
+                require(size == 24 and self.uuid is None, 'Invalid Mach-O UUID')
+                self.uuid = str(UUID(bytes=bytes(data[pos + 8:pos + 24]))).upper()
+            elif cmd == 0x26:
+                offset, length = struct.unpack_from('<II', data, pos + 8)
+                require(offset + length <= len(data), 'Truncated function-start table')
+                address, value, shift = 0, 0, 0
+                for byte in data[offset:offset + length]:
+                    value |= (byte & 127) << shift
+                    require(shift <= 63, 'Invalid function-start delta')
+                    if byte & 128:
+                        shift += 7
+                    else:
+                        if value == 0:
+                            break
+                        address += value
+                        self.functions.append(address)
+                        value, shift = 0, 0
+            elif cmd == 0x2c:
+                require(struct.unpack_from('<I', data, pos + 16)[0] == 0, 'Encrypted frameworks cannot be resolved')
+        require(('__TEXT', '__text') in self.sections and self.functions, 'Missing executable sections or function boundaries')
+        base = next(vm for name, vm, _, _, _ in self.segments if name == '__TEXT')
+        self.functions = [base + value for value in self.functions]
+        self.function_set = set(self.functions)
+
+    def file(self, address, size=1, segment=None):
+        for name, vm, _, offset, stored in self.segments:
+            if vm <= address and address + size <= vm + stored and (segment is None or name == segment):
+                return offset + address - vm
+        raise RuntimeError(f'Address {address:#x} is outside the required file-backed segment')
+
+    def vm(self, offset):
+        for _, vm, _, start, stored in self.segments:
+            if start <= offset < start + stored:
+                return vm + offset - start
+        raise RuntimeError('File offset is outside Mach-O segments')
+
+    def code(self, address):
+        start, count, _ = self.sections['__TEXT', '__text']
+        return address % 4 == 0 and start <= address < start + count
+
+    def function_of(self, address):
+        require(self.code(address), f'{address:#x} is outside executable code')
+        index = bisect.bisect_right(self.functions, address) - 1
+        return self.functions[index] if index >= 0 else None
+
+    def body(self, address):
+        require(self.code(address) and address in self.function_set, f'{address:#x} is not a function entry')
+        index = bisect.bisect_right(self.functions, address)
+        start, count, _ = self.sections['__TEXT', '__text']
+        end = start + count
+        if index < len(self.functions):
+            end = min(end, self.functions[index])
+        pos = self.file(address, end - address)
+        return self.data[pos:pos + end - address]
 
 
 def has_dylib(binary, path):

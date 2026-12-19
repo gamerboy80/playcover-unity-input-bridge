@@ -94,7 +94,7 @@
     "native_menu_buttons": true
   },
   "validation": {
-    "keyboard_mouse": "Static verification complete for 1.7.2. Runtime launch, input mode, device initialization, capture, keyboard/mouse, camera and menu behavior are unvalidated on this build.",
+    "keyboard_mouse": "Left click doesn't work (user-reported).",
     "trackpad": "Shared event routing includes the reviewed momentum handling, but physical wheel and trackpad behavior is unvalidated on 1.7.2.",
     "evidence": "docs/games/endfield.md"
   }

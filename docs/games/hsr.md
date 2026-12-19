@@ -6,7 +6,7 @@
 local framework (SHA-256
 `43fced3fe4baeac769ce981ec09d49bdb02555c9ca5a1746160cae7d3e67e114`).
 The legacy input backend and 120-unit gameplay scroll scale carry over from
-4.6.0. Physical gameplay and settings verification are pending.
+4.6.0. The user reports that the regular 4.7.0 profile is tested and working.
 
 The resolver found `AppUtils.get_IsPCLayout` at `0x111195c` and
 `UIUtils.get_IsPCMode` at `0x2543abc` by managed name. Each cursor patch
@@ -107,7 +107,7 @@ OS/network identity predicates are not changed. Other builds require new analysi
 ### Backend
 
 `unity-legacy-v1` shares AppKit monitoring, capture/focus fixes, key mapping and
-trackpad conversion with ZZZ. `src/LegacyBackend.h` supplies game-facing input.
+trackpad conversion with ZZZ. `src/unity/LegacyBackend.h` supplies game-facing input.
 InControl.UnityKeyboardProvider.GetKeyIsPressed reads the GetKey callback via
 `0xe89c364`. The bridge maps Unity Key indices to legacy UnityEngine.KeyCode
 values and hooks GetKey, GetKeyDown, GetKeyUp, anyKey and anyKeyDown. The

@@ -57,12 +57,12 @@ that also appear to contain valid zero- and one-argument callbacks.
 `NewString` at `0x13fd577c` receives a UTF-8 pointer and byte length.
 The bridge enables the game's mouse processor through the boolean setter at
 `0xb2ded88` after creating the Mouse. See the profiles for the full address
-map and the [porting guide](../porting.md#shared-backend-contract) for the
+map and the [porting guide](../porting.md#unity-input-system-contract) for the
 bridge calling conventions.
 
 The original hash, all patch bytes and both bridge layouts have been checked.
-The regular profile launched and initialized the bridge devices. Gameplay input
-and in-game keybindings still require validation.
+The regular profile launched and initialized the bridge devices. The user
+reports that the regular 3.4.0 profile is tested and working.
 
 ## ZZZ 3.3.1
 
@@ -171,7 +171,7 @@ hash enforced by the installer.
 | `0x1389069c`, `0x138906ac` | Screen width and height |
 | `0x1380e1c8`, `0x1380e1a8` | Unity cursor lock and visibility |
 
-The [event layout](../porting.md#shared-backend-contract) places scroll X/Y
+The [event layout](../porting.md#unity-input-system-contract) places scroll X/Y
 at offsets 16/20. Unity accumulates scroll until the next update. The bridge
 clears transient motion and scroll after delivery to the enabled backends.
 

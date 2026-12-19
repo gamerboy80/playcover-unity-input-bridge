@@ -1,5 +1,5 @@
-#ifndef ZZZ_INPUT_STATE_H
-#define ZZZ_INPUT_STATE_H
+#ifndef BRIDGE_INPUT_STATE_H
+#define BRIDGE_INPUT_STATE_H
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

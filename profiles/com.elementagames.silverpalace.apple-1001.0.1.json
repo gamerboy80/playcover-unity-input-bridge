@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "id": "com.elementagames.silverpalace.apple-1001.0.1",
+  "test_only": true,
+  "game": "Silver Palace",
+  "version": "1001.0.1",
+  "bundle_id": "com.elementagames.silverpalace.apple",
+  "executable": "SilverPalaceClient",
+  "architecture": "arm64",
+  "original_sha256": "ab0739cc46dd64ae95d2342c3de01c83382631c0da393372c4eb7b929f79dd4b",
+  "patches": [
+    {
+      "name": "mac-absolute-file-paths",
+      "enabled": true,
+      "ios_prefix": "0x10a8ba856",
+      "mac_prefix": "0x10af13ca2",
+      "reason": "Accept absolute /Users/ paths before Unreal's original on-demand resource and /var/ checks.",
+      "file_offset": "0x107621c",
+      "expected": "ff3300f9360040f9370880b9f76b00b957010034e0830191e10317aa0200805229cdfb97e03340f9",
+      "replacement": "e0830191c5292894e1f404b021883291e0830191e2008052230080521b40fc970003003506000014",
+      "copy_string": "0x101a80934",
+      "starts_with": "0x100f862a4"
+    },
+    {
+      "name": "skip-duplicate-gc-input",
+      "reason": "Skip FIOSInputInterface keyboard and mouse observers and initial device attachment while the AppKit bridge owns these events. Preserve controller registration.",
+      "file_offset": "0x148feb8",
+      "expected": "e85f0ba9",
+      "replacement": "4b000014"
+    },
+    {
+      "name": "disable-unconditional-pointer-lock",
+      "reason": "Let the bridge follow Unreal's cursor state instead of locking the pointer at login.",
+      "file_offset": "0x1494b98",
+      "expected": "20008052",
+      "replacement": "00008052"
+    },
+    {
+      "name": "pc-widget-platform",
+      "reason": "Pass PC to the common widget platform setter after decoding the Blueprint argument.",
+      "file_offset": "0x5fa51b8",
+      "expected": "e13f4039",
+      "replacement": "21008052"
+    },
+    {
+      "name": "pc-input-initialization",
+      "reason": "Initialize the input hub with KeyboardAndMouse on iOS for desktop controls and UI prompts.",
+      "file_offset": "0x73227dc",
+      "expected": "74008052",
+      "replacement": "34008052"
+    },
+    {
+      "name": "pc-input-device-change",
+      "reason": "Keep KeyboardAndMouse selected when the platform reports a device change.",
+      "file_offset": "0x7322cd8",
+      "expected": "74008052",
+      "replacement": "34008052"
+    },
+    {
+      "name": "pc-input-clear-override",
+      "reason": "Restore KeyboardAndMouse when the game clears a temporary device override.",
+      "file_offset": "0x732799c",
+      "expected": "75008052",
+      "replacement": "35008052"
+    }
+  ],
+  "bridge": {
+    "backend": "unreal-ios-v1",
+    "uuid": "149022EB-5FDB-350F-8818-F8AB7AE9DAA0",
+    "addresses": {
+      "EngineSlot": "0x10d57b620",
+      "FirstPlayerController": "0x104838b28",
+      "PollSlot": "0x10b64cec8",
+      "PollGameDeviceState": "0x10148d890",
+      "InputVTable": "0x10b64d150",
+      "DispatchEvent": "0x101490ad8",
+      "GetKeyManager": "0x1014729b0",
+      "MakeName": "0x101185be8",
+      "ResolveKey": "0x1014730a8",
+      "InsertKey": "0x101478298"
+    },
+    "fields": {
+      "GameViewport": "0xab0",
+      "World": "0x70",
+      "MouseCaptureMode": "0x3aa",
+      "Pawn": "0x2d0",
+      "CursorFlags": "0x544",
+      "InputInterface": "0x98",
+      "MessageHandler": "0x8",
+      "MouseX": "0x2b0",
+      "MouseY": "0x2b4",
+      "Wheel": "0x2b8",
+      "MouseConnected": "0x2bc"
+    }
+  },
+  "validation": {
+    "keyboard_mouse": "Half functional. User confirmed WASD, automatic capture and mouse look. Mobile controls and tutorial prompts remain. Combat and menus are unverified.",
+    "trackpad": "Physical scrolling pending.",
+    "evidence": "docs/games/silver-palace.md"
+  }
+}

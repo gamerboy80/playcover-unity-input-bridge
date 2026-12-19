@@ -1,20 +1,21 @@
 # Native desktop input for PlayCover
 
 This experimental bridge forwards macOS keyboard, mouse and trackpad events to
-Unity games running under PlayCover. Each profile identifies an exact game
-binary and its input mappings. Game files are not included.
+Unity and Unreal Engine games running under PlayCover. Each profile identifies
+an exact game binary and its input mappings. Game files are not included.
 
 ## Supported builds
 
 | Game and analysis | Profile | Backend | Verification |
 | --- | --- | --- | --- |
-| [Zenless Zone Zero 3.4.0](docs/games/zzz.md) | [`zzz`](profiles/com.HoYoverse.Nap-3.4.0.json) | Unity Input System | Launch and device setup verified. Gameplay pending. |
-| [Honkai: Star Rail 4.7.0](docs/games/hsr.md) | [`hsr`](profiles/com.HoYoverse.hkrpgoversea-4.7.0.json) | Unity legacy input / InControl | Static checks passed. Gameplay pending. |
-| [Arknights: Endfield 1.7.2](docs/games/endfield.md) | [`endfield`](profiles/com.gryphline.endfield.ios-1.7.2.json) | Unity Input System and legacy input | Test only. Static checks passed. Runtime pending. |
+| [Zenless Zone Zero 3.4.0](docs/games/zzz.md) | [`zzz`](profiles/com.HoYoverse.Nap-3.4.0.json) | Unity Input System | **Tested and working** (user-reported). |
+| [Honkai: Star Rail 4.7.0](docs/games/hsr.md) | [`hsr`](profiles/com.HoYoverse.hkrpgoversea-4.7.0.json) | Unity legacy input / InControl | **Tested and working** (user-reported). |
+| [Arknights: Endfield 1.7.2](docs/games/endfield.md) | [`endfield`](profiles/com.gryphline.endfield.ios-1.7.2.json) | Unity Input System and legacy input | **Left click doesn’t work** (user-reported). Test only. |
+| [Silver Palace 1001.0.1](docs/games/silver-palace.md) | [`silver-palace`](profiles/com.elementagames.silverpalace.apple-1001.0.1.json) | Unreal iOS input | **Half functional**. WASD and mouse look work. Mobile controls and tutorial prompts remain. Test only. |
 
 The [archive](profiles/archive/) keeps older builds and the `zzz-test` and
 `hsr-test` variants for explicit selection and restoration. Test profiles,
-including Endfield, require `--profile` when applying or resolving.
+including Endfield and Silver Palace, require explicit selection with `--profile`.
 
 ## Requirements
 
@@ -88,10 +89,17 @@ selects a regular profile by bundle ID, version and executable.
 python3 patch.py apply --app '/path/to/Honkai: Star Rail.app'
 ~~~
 
-For an unknown version, the installer can [resolve mappings](docs/signatures.md)
+For **Silver Palace**, close the game and run
+`python3 patch.py apply --profile silver-palace`. The profile requests PC layouts on
+shared widgets. Mobile controls and tutorial prompts remain. Capture follows
+the game's viewport and player controller, leaving the cursor free at startup. The profile pins the signed
+main executable. Restore before changing PlayCover plugins or updating.
+See the [build notes](docs/games/silver-palace.md) for checks and limitations.
+
+For an unknown Unity version, the installer can [resolve mappings](docs/signatures.md)
 automatically. Use an unversioned alias such as `zzz`, `hsr` or `endfield`.
 Versioned IDs stay pinned. Missing or ambiguous matches stop installation.
-The installer checks the original framework hash and every patch site before
+The installer checks the original binary hash and every patch site before
 applying edits. The following command saves a detected profile under
 `.local/profiles/` without changing the game.
 
@@ -135,13 +143,13 @@ Recovery accepts recorded original or planned files and stops on unknown
 changes. Keep the backup even if an operation fails.
 
 After a clean reinstall of the same build, run `apply` again. The installer
-can refresh the registry after verifying a clean, re-signed app. PlayCover
-custom plugins can change between operations. Restore preserves them and
-rebuilds the app's resource signature for the current set.
+can refresh the registry after verifying a clean, re-signed Unity app. PlayCover
+custom plugins can change between Unity patch operations. Restore preserves
+them and rebuilds the app signature for the current set.
 
 ## Input behavior
 
-The game can capture the mouse automatically. **Option+M** toggles manual
+Both engines support automatic mouse capture. **Option+M** toggles manual
 capture and **Escape** releases it. Losing focus releases held keys and capture.
 Native text fields and other windows keep their normal keyboard input.
 

@@ -1,13 +1,13 @@
 #import <AppKit/AppKit.h>
 #include <assert.h>
-#include "../src/InputState.h"
-#include "../src/KeyMap.h"
-#include "../src/Scroll.h"
-#include "../src/Capture.h"
-#include "../src/EventRouting.h"
+#include "../src/unity/InputState.h"
+#include "../src/unity/KeyMap.h"
+#include "../src/host/Scroll.h"
+#include "../src/host/Capture.h"
+#include "../src/host/EventRouting.h"
 
 // Fake host and backend boundaries; EventHandler.h is the production handler.
-@interface ZZZHostEvent : NSObject
+@interface BridgeHostEvent : NSObject
 @property NSUInteger type, modifierFlags, phase, momentumPhase;
 @property unsigned short keyCode;
 @property BOOL isARepeat, hasPreciseScrollingDeltas;
@@ -17,7 +17,7 @@
 @property CGRect bounds;
 @property id window, contentView, firstResponder;
 @end
-@implementation ZZZHostEvent
+@implementation BridgeHostEvent
 - (CGPoint)convertPoint:(CGPoint)point fromView:(id)view {
     (void)view;
     return CGPointMake(point.x - self.convertOffset.x, point.y - self.convertOffset.y);
@@ -47,9 +47,9 @@ static void sendMouse(void) {
     deliveredScroll+=mouseState.sy;
     mouseState.dx=mouseState.dy=mouseState.sx=mouseState.sy=0;
 }
-static id nativeWheelEvent(ZZZHostEvent *event, id window, float x, float y) {
+static id nativeWheelEvent(BridgeHostEvent *event, id window, float x, float y) {
     if (!event.hasPreciseScrollingDeltas) return event;
-    ZZZHostEvent *wheel=[ZZZHostEvent new];
+    BridgeHostEvent *wheel=[BridgeHostEvent new];
     wheel.window=window; wheel.type=22;
     wheel.scrollingDeltaX=x/WheelUnitsPerStep;
     wheel.scrollingDeltaY=y/WheelUnitsPerStep;
@@ -60,15 +60,15 @@ static void dispatchNativeWheelToWindow(id event, id window) {
     assert(![event hasPreciseScrollingDeltas]);
     nativeDispatches++;
 }
-#include "../src/EventHandler.h"
+#include "../src/unity/EventHandler.h"
 
 int main(void) {
     @autoreleasepool {
-        ZZZHostEvent *window=[ZZZHostEvent new], *view=[ZZZHostEvent new];
+        BridgeHostEvent *window=[BridgeHostEvent new], *view=[BridgeHostEvent new];
         view.bounds=CGRectMake(0,0,400,300);
         window.contentView=view;
         gameWindow=window;
-        ZZZHostEvent *key=[ZZZHostEvent new];
+        BridgeHostEvent *key=[BridgeHostEvent new];
         key.window=window; key.type=10; key.keyCode=13;
         ready=NO;
         assert(handleEvent(key)==key && keyboardWrites==0);
@@ -90,7 +90,7 @@ int main(void) {
         window.firstResponder=[NSTextField new];
         assert(handleEvent(key)==key && keys[37/8]==0);
         window.firstResponder=nil; handleEvent(key);
-        key.window=[ZZZHostEvent new];
+        key.window=[BridgeHostEvent new];
         assert(handleEvent(key)==key && keys[37/8]==0);
         key.window=window; handleEvent(key);
         key.modifierFlags=1u<<20;
@@ -107,7 +107,7 @@ int main(void) {
         key.isARepeat=NO; key.modifierFlags=0; key.keyCode=53;
         handleEvent(key); assert(!captured && !forcedCapture);
 
-        ZZZHostEvent *motion=[ZZZHostEvent new];
+        BridgeHostEvent *motion=[BridgeHostEvent new];
         motion.window=window; motion.type=5; motion.deltaX=20;
         captured=YES; discardFirstMotion=true;
         unsigned before=mouseWrites;
@@ -116,7 +116,7 @@ int main(void) {
         releaseInput();
 
 #if GameNativeMenuButtons
-        ZZZHostEvent *button=[ZZZHostEvent new];
+        BridgeHostEvent *button=[BridgeHostEvent new];
         button.window=window;
         before=mouseWrites;
         button.type=1;
@@ -133,7 +133,7 @@ int main(void) {
         captured=NO;
 #endif
 
-        ZZZHostEvent *scroll=[ZZZHostEvent new];
+        BridgeHostEvent *scroll=[BridgeHostEvent new];
         scroll.window=window; scroll.type=22; scroll.hasPreciseScrollingDeltas=YES;
         before=mouseWrites;
         scroll.momentumPhase=1;
@@ -175,7 +175,7 @@ int main(void) {
             assert(deliveredScroll==scrollBefore && nativeDispatches==dispatchesBefore);
             assert(mouseWrites==mouseBefore+1);
 
-            ZZZHostEvent *drag=[ZZZHostEvent new];
+            BridgeHostEvent *drag=[BridgeHostEvent new];
             drag.window=window; drag.type=1;
             captured=YES;
             assert(handleEvent(drag)==drag && !captured && mouseWrites==mouseBefore+1);
@@ -208,11 +208,11 @@ int main(void) {
             // Sub-view bounds origin and clickCount must be preserved across coordinate mapping and button transitions.
             view.bounds=CGRectMake(5,10,400,300);
             view.convertOffset=CGPointMake(10,20);
-            ZZZHostEvent *move=[ZZZHostEvent new];
+            BridgeHostEvent *move=[BridgeHostEvent new];
             move.window=window; move.type=5; move.locationInWindow=CGPointMake(215,180);
             assert(handleEvent(move)==move && mouseState.x==400 && mouseState.y==300);
             captured=YES;
-            ZZZHostEvent *click=[ZZZHostEvent new];
+            BridgeHostEvent *click=[BridgeHostEvent new];
             click.window=window; click.type=1; click.buttonNumber=0; click.clickCount=2;
             assert(handleEvent(click)==nil && mouseState.buttons==1 && mouseState.clicks==2);
             click.type=2; click.clickCount=1;

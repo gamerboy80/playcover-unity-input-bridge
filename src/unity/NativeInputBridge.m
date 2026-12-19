@@ -10,54 +10,11 @@
 #include "InputState.h"
 #include "NativeWheel.h"
 #include "MousePresence.h"
-#include "Capture.h"
-#include "EventRouting.h"
-#include "TextInput.h"
 #include "KeyMap.h"
 #include "PointerLock.h"
 #include "Profile.h"
-#ifdef ZZZ_PLAYCOVER_PLUGIN
-#include "ZZZPlugin.h"
-static double imageDeadline;
-#endif
-
-// Catalyst hosts AppKit. Resolve its classes at runtime, as PlayCover's plugin does.
-@interface ZZZHostEvent : NSObject
-+ (id)addLocalMonitorForEventsMatchingMask:(NSUInteger)mask handler:(id (^)(id))handler;
-@property(readonly) NSUInteger type;
-@property(readonly) unsigned short keyCode;
-@property(readonly) NSUInteger modifierFlags;
-@property(readonly) BOOL isARepeat;
-@property(readonly) NSInteger buttonNumber;
-@property(readonly) NSInteger clickCount;
-@property(readonly) double deltaX;
-@property(readonly) double deltaY;
-@property(readonly) double scrollingDeltaX;
-@property(readonly) double scrollingDeltaY;
-@property(readonly) BOOL hasPreciseScrollingDeltas;
-@property(readonly) NSUInteger phase;
-@property(readonly) NSUInteger momentumPhase;
-@property(readonly) void *CGEvent;
-+ (id)eventWithCGEvent:(void *)event;
-@property(readonly) CGPoint locationInWindow;
-@property(readonly) CGPoint mouseLocationOutsideOfEventStream;
-@property(readonly) NSInteger windowNumber;
-@property BOOL acceptsMouseMovedEvents;
-@property(readonly) id window;
-@property(readonly) id contentView;
-@property(readonly) CGRect bounds;
-@property(readonly) CGRect frame;
-+ (NSArray *)screens;
-- (CGPoint)convertPoint:(CGPoint)point toView:(id)view;
-- (CGPoint)convertPointToScreen:(CGPoint)point;
-@property(readonly) id keyWindow;
-@property(readonly) id mainWindow;
-@property(readonly, copy) NSArray *windows;
-@property(readonly) BOOL isActive;
-+ (id)sharedApplication;
-+ (void)hide;
-+ (void)unhide;
-@end
+#include "Host.h"
+#include <UnityStartup.h>
 
 static uintptr_t slide;
 #if !GameLegacyBackend
@@ -67,19 +24,11 @@ static size_t mouseStateBytes;
 // The unity-input-system-v1 backend uses the 110-key, 14-byte Unity Key bitset.
 static uint8_t keys[14];
 static MouseState mouseState;
-static id monitor;
-static __weak id gameWindow;
 static NSTimer *timer;
-static FILE *output;
-static BOOL ready, captured, forcedCapture;
-static unsigned cursorHideClaims;
+static BOOL ready, forcedCapture;
 static int lastLock = -1, lastVisible = -1;
-static int (*associateCursor)(int);
-static int (*warpCursor)(CGPoint);
-static unsigned int (*cursorVisible)(void);
 static BOOL wasActive;
-static bool discardFirstMotion;
-static double captureNotBefore, ignoreMotionUntil;
+static double captureNotBefore;
 static BOOL sawScroll, sawPreciseScroll;
 static double scrollRemainderX, scrollRemainderY;
 static CreateWheel createCGWheel;
@@ -89,16 +38,10 @@ static void (*setCGLocation)(void *, CGPoint);
 static BOOL sawNativeWheel;
 static MousePresentCallback originalMousePresent;
 
-static void note(const char *message) {
-    if (output) { fprintf(output, "%s\n", message); fflush(output); }
-}
-
 static void bridgeInitializationFailed(const char *message) {
     note(message);
     [timer invalidate];
-#ifdef ZZZ_PLAYCOVER_PLUGIN
-    quitZZZPlugin(@(message));
-#endif
+    startupFailed(@(message));
 }
 
 static bool bridgeMousePresent(void) {
@@ -111,7 +54,7 @@ static bool bridgeMousePresent(void) {
 
 enum { BridgeCGWindowUnderPointer = 91, BridgeCGWindowUnderPointerTarget = 92 };
 
-static id nativeWheelEvent(ZZZHostEvent *event, id window, float x, float y) {
+static id nativeWheelEvent(BridgeHostEvent *event, id window, float x, float y) {
     if (!event.hasPreciseScrollingDeltas) return bindNativeWheelToWindow(event, window);
     if (!createCGWheel || !setCGInteger || !getCGLocation || !setCGLocation || !event.CGEvent) return event;
     void *copy=createNativeWheel(createCGWheel, x, y);
@@ -189,85 +132,18 @@ static void sendMouse(void) {
     mouseState.dx = mouseState.dy = mouseState.sx = mouseState.sy = 0;
 }
 
-static void hideHostCursor(void) { [(id)NSClassFromString(@"NSCursor") hide]; }
-static void unhideHostCursor(void) { [(id)NSClassFromString(@"NSCursor") unhide]; }
-
-static void setCapture(BOOL value) {
-    if (captured == value) {
-        // AppKit/Unity can restore visibility after Dock activation finishes.
-        if (captured && cursorVisible && cursorVisible())
-            balanceCursorHide(&cursorHideClaims,true,true,hideHostCursor,unhideHostCursor);
-        return;
-    }
-    if (value) {
-        id app=[(id)NSClassFromString(@"NSApplication") sharedApplication];
-        ZZZHostEvent *window=gameWindow;
-        if ([app keyWindow]!=window) return;
-        ZZZHostEvent *view=window.contentView;
-        CGRect bounds=view.bounds;
-        CGPoint cursor=[view convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
-        if (!window || !view || bounds.size.width<=0 || bounds.size.height<=0) return;
-        window.acceptsMouseMovedEvents=YES;
-        if (!cursorInsideContent(cursor,bounds)) {
-            NSArray *screens=[(id)NSClassFromString(@"NSScreen") screens];
-            ZZZHostEvent *primary=(id)screens.firstObject;
-            CGPoint center=CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds));
-            CGPoint screen=[window convertPointToScreen:[view convertPoint:center toView:nil]];
-            if (!primary || !warpCursor || warpCursor(captureScreenPoint(screen,CGRectGetMaxY(primary.frame)))!=0) {
-                if (associateCursor) associateCursor(1);
-                return;
-            }
-            note("Moved outside pointer into the game before capture");
-        }
-    }
-    if (value && (!associateCursor || associateCursor(0) != 0)) {
-        note("Pointer capture unavailable");
-        return;
-    }
-    if (!value && associateCursor) associateCursor(1);
-    captured = value;
-    if (!captured && mouseState.buttons) {
+static void releaseButtons(void) {
+    if (mouseState.buttons) {
         mouseState.buttons=0;
         mouseState.clicks=0;
         sendMouse();
     }
-    if (value) {
-        ignoreMotionUntil=NSProcessInfo.processInfo.systemUptime+.1;
-        discardFirstMotion=YES;
-    }
-    balanceCursorHide(&cursorHideClaims,value,cursorVisible && cursorVisible(),hideHostCursor,unhideHostCursor);
-    note(value ? "Pointer captured" : "Pointer released");
-}
-
-static BOOL editingGameText(void) {
-    return editingUIKitScenes(UIApplication.sharedApplication.connectedScenes, gameWindow);
 }
 
 #include "EventHandler.h"
 
-static id findGameWindow(id hostApp) {
-    Class uinsWindow = NSClassFromString(@"UINSWindow");
-    id candidate = [hostApp mainWindow] ?: [hostApp keyWindow];
-    if (uinsWindow && candidate && [candidate isKindOfClass:uinsWindow]) return candidate;
-    if (uinsWindow) {
-        for (id window in [hostApp windows]) {
-            if ([window isKindOfClass:uinsWindow]) return window;
-        }
-    }
-    return candidate;
-}
-
 static void initializeDevices(void) {
-#ifdef ZZZ_PLAYCOVER_PLUGIN
-    if (!zzzPluginImageSlide(&slide)) {
-        NSString *failure = zzzPluginFailure();
-        if (failure || NSProcessInfo.processInfo.systemUptime >= imageDeadline) {
-            [timer invalidate];
-            quitZZZPlugin(failure ?: @"The verified UnityFramework image did not load.");
-        }
-        return;
-    }
-#endif
+    if (!unityImageReady(&slide)) return;
     static BOOL pointerLockChecked;
     static Class appClass;
     if (!pointerLockChecked) {
@@ -281,17 +157,6 @@ static void initializeDevices(void) {
     if (!appClass) appClass=NSClassFromString(@"NSApplication");
     id hostApp=[appClass sharedApplication];
     if (!gameWindow) gameWindow=findGameWindow(hostApp);
-#ifndef ZZZ_PLAYCOVER_PLUGIN
-    if (!slide) {
-        for (uint32_t i=0;i<_dyld_image_count();i++) {
-            const char *name=_dyld_get_image_name(i);
-            if (name && [[NSString stringWithUTF8String:name] hasSuffix:@GameImageSuffix]) {
-                slide=(uintptr_t)_dyld_get_image_vmaddr_slide(i); break;
-            }
-        }
-    }
-    if (!slide) return;
-#endif
     if (!ready) {
 #if !GameLegacyBackend
         if (!inputStatic(GameInputSystemType,GameFieldStaticInputManager) ||
@@ -326,18 +191,11 @@ static void initializeDevices(void) {
                 note("Legacy mouse presence bridged to the validated Unity Mouse");
             }
         }
-        NSUInteger mask=0;
-        const unsigned types[]={EventLeftMouseDown,EventLeftMouseUp,EventRightMouseDown,EventRightMouseUp,
-            EventMouseMoved,EventLeftMouseDragged,EventRightMouseDragged,EventKeyDown,EventKeyUp,
-            EventFlagsChanged,EventScrollWheel,EventOtherMouseDown,EventOtherMouseUp,EventOtherMouseDragged};
-        for (unsigned i=0;i<sizeof(types)/sizeof(types[0]);i++) mask|=(NSUInteger)1<<types[i];
-        monitor=[(id)eventClass addLocalMonitorForEventsMatchingMask:mask handler:^id(id e) { return handleEvent(e); }];
+        monitor=monitorInput(eventClass, ^id(id e) { return handleEvent(e); }, ^{
+            memset(nativeKeys, 0, sizeof(nativeKeys));
+            releaseInput();
+        });
         if (!monitor) { ready=NO; bridgeInitializationFailed("Event monitor unavailable"); return; }
-        for (NSString *name in @[@"NSApplicationDidResignActiveNotification", @"NSApplicationWillTerminateNotification"]) {
-            [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {
-                (void)n; memset(nativeKeys, 0, sizeof(nativeKeys)); releaseInput();
-            }];
-        }
 #if !GameLegacyBackend
         ((void (*)(uintptr_t))(slide+GameMouseMakeCurrent))(mouse);
         if (GameEnableMouseProcessing) {
@@ -380,42 +238,11 @@ static void initializeDevices(void) {
 }
 
 __attribute__((constructor)) static void start(void) {
-#ifdef ZZZ_PLAYCOVER_PLUGIN
     @autoreleasepool {
-        NSBundle *bundle = NSBundle.mainBundle;
-        if (![bundle.bundleIdentifier isEqualToString:@GameBundleID]) return;
-        NSMutableDictionary *bindings = [NSMutableDictionary dictionary];
-        NSString *failure = prepareZZZPlugin(bundle, bindings);
-        if (!failure && !loadZZZBindings(bindings)) failure = @"The ZZZ input bridge mappings are incomplete.";
-        if (!failure) failure = installZZZPatches();
-        if (failure) {
-            dispatch_async(dispatch_get_main_queue(), ^{ quitZZZPlugin(failure); });
-            return;
-        }
-        imageDeadline = NSProcessInfo.processInfo.systemUptime + 15;
+        if (!prepareBridge()) return;
     }
-#endif
     dispatch_async(dispatch_get_main_queue(), ^{
-#ifndef ZZZ_PLAYCOVER_PLUGIN
-        NSBundle *bundle=[NSBundle mainBundle];
-        if (![bundle.bundleIdentifier isEqualToString:@GameBundleID] ||
-            ![[bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqualToString:@GameVersion]) {
-            NSLog(@"NativeInputBridge: profile %@ does not match this app; disabled", @GameProfileID);
-            return;
-        }
-#endif
-        NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/LogDir/NativeInputBridge.log"];
-        [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent
-            withIntermediateDirectories:YES attributes:nil error:nil];
-        output=fopen(path.fileSystemRepresentation,"w");
-#ifdef ZZZ_PLAYCOVER_PLUGIN
-        note("ZZZ Desktop Input PlayCover plugin");
-#else
-        note(GameProfileID " native input bridge; no key logging");
-#endif
-        associateCursor=(int (*)(int))dlsym(RTLD_DEFAULT,"CGAssociateMouseAndMouseCursorPosition");
-        warpCursor=(int (*)(CGPoint))dlsym(RTLD_DEFAULT,"CGWarpMouseCursorPosition");
-        cursorVisible=(unsigned int (*)(void))dlsym(RTLD_DEFAULT,"CGCursorIsVisible");
+        initializeHost(BridgeName);
         createCGWheel=(CreateWheel)dlsym(RTLD_DEFAULT,"CGEventCreateScrollWheelEvent");
         setCGInteger=(void (*)(void *,uint32_t,int64_t))dlsym(RTLD_DEFAULT,"CGEventSetIntegerValueField");
         getCGLocation=(CGPoint (*)(void *))dlsym(RTLD_DEFAULT,"CGEventGetLocation");

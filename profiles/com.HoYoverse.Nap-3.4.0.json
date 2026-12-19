@@ -55,7 +55,7 @@
     "native_menu_buttons": true
   },
   "validation": {
-    "keyboard_mouse": "Native method addresses, object fields and bridge layout verified statically. Live title-screen launch and device initialization verified. Gameplay keyboard, mouse and keybinding checks pending.",
+    "keyboard_mouse": "Tested and working (user-reported).",
     "trackpad": "In-game scrolling verification pending.",
     "evidence": "docs/games/zzz.md"
   }
