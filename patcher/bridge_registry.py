@@ -7,8 +7,8 @@ import fcntl
 import subprocess
 from pathlib import Path
 
-from backups import digest, write_atomic, write_json
-from macho import add_dylib, executable_content, has_dylib, remove_dylib
+from .backups import digest, write_atomic, write_json
+from .macho import add_dylib, executable_content, has_dylib, remove_dylib
 
 # The persisted `owners` map keeps its original shape so existing registries stay valid.
 OWNER = 'native-input'

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-import backups
+from patcher import backups
 
 
 class BackupTests(unittest.TestCase):

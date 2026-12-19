@@ -1,5 +1,5 @@
-#include "../src/host/Scroll.h"
-#include "../src/unity/InputState.h"
+#include "../../src/host/Scroll.h"
+#include "../../src/unity/InputState.h"
 #include <assert.h>
 
 int main(void) {

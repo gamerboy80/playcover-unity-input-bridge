@@ -26,7 +26,7 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 
 # Validate before using the ID as a path component.
 step='checking the selected game profile'
-selection=$(python3 -c 'import sys; from profiles import load_profile; p=load_profile(sys.argv[1]); print(p["id"],p["bridge"]["backend"].split("-")[0])' "$profile")
+selection=$(python3 -c 'import sys; from patcher.profiles import load_profile; p=load_profile(sys.argv[1]); print(p["id"],p["bridge"]["backend"].split("-")[0])' "$profile")
 profile=${selection% *}
 engine=${selection##* }
 printf 'Using profile %s.\n' "$profile"
@@ -41,7 +41,7 @@ mkdir -p "$build_dir"
 
 step='generating the profile settings'
 printf 'Preparing profile settings...\n'
-python3 profiles.py "$profile" "$build_dir/Profile.h" ${plugin:+"$plugin"}
+python3 -m patcher.profiles "$profile" "$build_dir/Profile.h" ${plugin:+"$plugin"}
 
 step='compiling the input bridge'
 printf 'Compiling the input bridge...\n'

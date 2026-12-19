@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import zlib
 
-from profiles import require
+from .profiles import require
 
 BLOCK_SIZE = 64 * 1024
 

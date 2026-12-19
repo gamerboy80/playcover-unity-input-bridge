@@ -3,7 +3,7 @@ import bisect
 import struct
 from uuid import UUID
 
-from profiles import require
+from .profiles import require
 
 
 def _commands(binary):

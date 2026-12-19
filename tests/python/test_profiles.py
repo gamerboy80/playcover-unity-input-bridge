@@ -4,9 +4,9 @@ import unittest
 import json
 import tempfile
 from unittest.mock import patch
-import profiles as module
+from patcher import profiles as module
 
-from profiles import ROOT, generate_header, load_profile, validate, select_profile
+from patcher.profiles import ROOT, generate_header, load_profile, validate, select_profile
 
 
 class ProfileTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class ProfileTests(unittest.TestCase):
             validate(profile, profile['id'])
 
     def test_unreal_path_literals_and_page_displacements(self):
-        from src.unreal.paths import path_edit
+        from patcher.unreal_paths import path_edit
         image = unittest.mock.Mock()
         image.vm.return_value = 0x100002010
         image.file.side_effect = lambda vm, size, segment: {0x100001100: 160, 0x100004200: 176}[vm]
@@ -197,7 +197,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_optional_mouse_callbacks_default_off_and_require_pointer_alignment(self):
         profile = load_profile()
-        from profiles import OPTIONAL_ADDRESSES
+        from patcher.profiles import OPTIONAL_ADDRESSES
         for key in OPTIONAL_ADDRESSES:
             profile['bridge']['addresses'].pop(key, None)
         header = generate_header(validate(profile, profile['id']))

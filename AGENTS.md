@@ -2,53 +2,60 @@
 
 This repository contains exact-build input bridges and patch profiles for
 selected Unity and Unreal Engine games running under PlayCover. Changes to
-native addresses, object layouts or instruction bytes require evidence from
-the target game build.
+native addresses, object layouts or instruction bytes require evidence from the
+target game build.
 
-Before changing address-dependent behavior, review the [README](README.md),
-[porting guide](docs/porting.md), selected profile and relevant analysis notes.
+Before changing address-dependent behavior, review [README.md](README.md),
+the [porting guide](docs/porting.md), the selected profile and the relevant
+game analysis notes.
 
 ## Profile requirements
 
-Every game profile must meet both requirements before it is complete.
+A game profile is complete only when both requirements are met:
 
 1. The game plays like its PC version with native desktop keyboard and mouse
    input, including gameplay, camera controls and clickable menus.
 2. The game uses its desktop UI, including the HUD, menus and input prompts.
 
-Verify both in the game with PlayCover keymapping disabled. Record gaps in
-the profile and game notes. Keep new profiles test-only until both work.
+Verify both in-game with PlayCover keymapping disabled. Record gaps in the
+profile and game notes, and keep new profiles test-only until both work.
 
 ## Repository layout
 
-- `profiles/*.json`: latest reviewed build for each game.
-  Profiles record exact binary hashes, byte edits, native addresses,
-  object fields and validation status.
-- `profiles/archive/`: older versioned profiles and `*-test.json` variants
-  retained for explicit selection and restoration. Archived profiles do not
-  need routine updates. Update one only when the task explicitly targets that
-  build or requires a compatibility fix to keep it usable.
-- `profiles.py`: profile validation and generation of
-  `build/<profile-id>/Profile.h`.
-- `signatures.py`, `signatures/*.json`: metadata discovery, native signatures,
-  field extraction and cross-checks for automatic version detection. Generated
-  profiles and resolution evidence stay under `.local/profiles/`.
+- `profiles/*.json`: latest reviewed build for each game (exact binary hashes,
+  byte edits, native addresses, object fields and validation status).
+- `profiles/archive/`: older versioned profiles and `*-test.json` variants kept
+  for explicit selection and restoration. Update only when targeting that build
+  or fixing compatibility.
+- `patcher/`: Python package containing:
+  - `cli.py`, `installer.py`, `recovery.py`: CLI, staging/install/restore, and
+    backup/state checks.
+  - `profiles.py`: schema validation and `Profile.h` generation.
+  - `signatures/`: signature resolution (`scan.py`, `metadata.py`, `slots.py`,
+    `functions.py`, `__init__.py`). Generated profiles and resolution evidence
+    stay under `.local/profiles/`.
+  - `backups.py`, `bridge_registry.py`, `macho.py`: compressed reverse diffs,
+    baseline/signature install state and Mach-O load-command editing.
+  - `luau.py`, `luau_resolver.py`: HSR Luau graphics panel edits.
+  - `manager.py`, `unreal_paths.py`, `zzz_plugin.py`: Patch Manager inventory,
+    Unreal path-prefix edit builder and ZZZ plugin contract/binding generator.
+- `signatures/*.json`: metadata discovery and native signature templates for
+  automatic version detection.
 - `src/host/`: shared Catalyst/AppKit window routing, text focus, capture,
   scroll conversion, event monitoring and Mach-O image identity.
 - `src/unity/`: installed Unity bridge startup, Input System device setup,
   legacy callbacks, key mapping, pointer lock and event dispatch.
 - `src/unreal/`: iOS platform input polling, keyboard registration and
   game-thread event delivery. See [Silver Palace](docs/games/silver-palace.md).
-- `plugins/zzz/`: standalone PlayCover plugin startup, generated bindings,
-  resolver and in-memory patching. Its resolver mirrors the ZZZ subset of
-  `signatures.py`. Change both together.
-- `patch.py`, `build.sh`: profile selection, binary editing, Mach-O linking,
-  signing, backup, rollback, status and restoration.
-- `backups.py`: compressed reverse diffs of the original Unity framework.
-- `patches/`: optional PlayTools source changes, separate from game profiles.
-- `tests/`: synthetic installer/profile checks and native event checks.
-- `macho.py` and `bridge_registry.py`: Mach-O load-command editing and the
-  bridge's executable/signature install state beside the app bundle.
+- `plugins/zzz/`: standalone PlayCover plugin startup, resolver and in-memory
+  patching. Its resolver mirrors the ZZZ subset of `patcher/signatures/`;
+  update both together.
+- `patch.py`, `build.sh`: thin CLI shim and bridge/plugin build script.
+- `manager/`: macOS Patch Manager Swift app and build script.
+- `patches/`: optional PlayTools source patch and upstream license, separate
+  from game profiles.
+- `tests/`: `tests/python/` unit tests (shared `fixtures.py`), `tests/native/`
+  C/Obj-C checks and `tests/run.sh`.
 
 ## Profile and binary invariants
 
@@ -58,7 +65,7 @@ the profile and game notes. Keep new profiles test-only until both work.
    prologue look similar. Missing or ambiguous matches must stop resolution.
 2. Keep build-specific addresses, field offsets and byte edits in JSON profiles.
    Record function mapping, calling conventions and disassembly evidence in the
-   relevant analysis document.
+   relevant game analysis doc.
 3. Treat file offsets, preferred VM addresses and object/static offsets as
    distinct values. Use Mach-O segment mappings; do not assume they are
    interchangeable.
@@ -68,9 +75,9 @@ the profile and game notes. Keep new profiles test-only until both work.
    permissions.
 5. Keep installer hash checks, backup isolation, installed-file checks, rollback
    and signature verification intact. Do not overwrite an independently changed
-   app. Never remove `.local/` as routine cleanup.
-   Record original and planned file hashes before app writes. Interrupted
-   recovery may accept either recorded version, but must reject unknown files.
+   app. Never remove `.local/` as routine cleanup. Record original and planned
+   file hashes before app writes; interrupted recovery may accept either
+   recorded version, but must reject unknown files.
 6. Test-only profiles require explicit selection and must remain excluded from
    automatic app matching.
 7. Record every executable and signature change in the bridge registry, and
@@ -93,13 +100,13 @@ python3 patch.py build --profile <profile-id>
 
 Builds use warnings as errors and verify the generated bridge layout. Native
 window/view checks require WindowServer access and are skipped in headless
-environments. Installer tests use synthetic app bundles and mocked signing;
-they do not validate installation into a real game.
+environments. Installer tests use synthetic app bundles and mocked signing; they
+do not validate installation into a real game.
 
-For a new profile, verify the original target binary hash and every expected byte
-range, inspect the generated header and complete the staged runtime checks in
-the [porting guide](docs/porting.md). Record hardware outcomes separately from
-synthetic event results. Nonzero input state alone does not prove gameplay
+For a new profile, verify the original target binary hash and every expected
+byte range, inspect the generated header and complete the staged runtime checks
+in the [porting guide](docs/porting.md). Record hardware outcomes separately
+from synthetic event results. Nonzero input state alone does not prove gameplay
 behavior.
 
 Close the target game before installation, update or restoration. Do not run
@@ -108,8 +115,8 @@ disassembly bounded to relevant address ranges.
 
 ## Game profiles
 
-See the [supported builds table](README.md#supported-builds) for current profiles
-and validation status. Build-specific evidence lives in the
+See the [supported builds table](README.md#supported-builds) for current
+profiles and validation status. Build-specific evidence lives in
 [ZZZ](docs/games/zzz.md), [HSR](docs/games/hsr.md),
-[Endfield](docs/games/endfield.md) and [Silver Palace](docs/games/silver-palace.md)
-analysis notes.
+[Endfield](docs/games/endfield.md) and
+[Silver Palace](docs/games/silver-palace.md).

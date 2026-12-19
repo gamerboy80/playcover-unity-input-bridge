@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import luau
-from luau_resolver import PANEL_ID, branch_edits, menu_edits, panel_entry, panel_function
-from profiles import load_profile
+from patcher import luau
+from patcher.luau_resolver import PANEL_ID, branch_edits, menu_edits, panel_entry, panel_function
+from patcher.profiles import load_profile
 
 
 def publish(folder, pack, start, length, copies=1):

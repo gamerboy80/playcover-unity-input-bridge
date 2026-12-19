@@ -2,7 +2,7 @@
 import hashlib
 import struct
 
-from profiles import require
+from .profiles import require
 
 PANEL_ID = 0xfccc5f9b7b511fbe
 

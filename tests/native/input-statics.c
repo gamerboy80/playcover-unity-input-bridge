@@ -2,7 +2,7 @@
 #include <stdint.h>
 #define GameFieldStaticFields 8
 static uintptr_t slide;
-#include "../src/unity/InputSystemStatics.h"
+#include "../../src/unity/InputSystemStatics.h"
 int main(void) {
     uintptr_t reference=0, fields[]={42, 99}, type[]={0, 0};
     assert(inputStatic((uintptr_t)&reference,0)==0);

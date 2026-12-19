@@ -4,7 +4,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach-o/dyld.h>
-#include "../../src/host/ImageUUID.h"
+#include "ImageUUID.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>

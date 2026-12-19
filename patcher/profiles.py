@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 PROFILE_DIRECTORIES = ('profiles', 'profiles/archive', '.local/profiles')
 DEFAULT_PROFILE = 'com.HoYoverse.Nap-3.4.0'
 PROFILE_ALIASES = {
@@ -115,7 +115,7 @@ def validate(data, profile_id):
                 for key in ('keyboard_mouse', 'trackpad', 'evidence')), 'Missing validation notes')
     evidence = Path(data['validation']['evidence'])
     require(not evidence.is_absolute() and '..' not in evidence.parts and
-            (Path(__file__).resolve().parent / evidence).is_file(),
+            (Path(__file__).resolve().parent.parent / evidence).is_file(),
             'Profile evidence must point to an existing repository document')
     if data['bridge']['backend'] == 'unreal-ios-v1':
         validate_unreal(data)
@@ -169,7 +169,7 @@ def verify_unreal_image(image, profile):
                 'Unreal instruction edit outside executable code')
     for edit in profile['patches']:
         if edit.get('name') == 'mac-absolute-file-paths' and edit['enabled']:
-            from src.unreal.paths import path_edit
+            from .unreal_paths import path_edit
             words = path_edit(image, hex_number(edit['file_offset']),
                               hex_number(edit['ios_prefix']), hex_number(edit['mac_prefix']),
                               hex_number(edit['copy_string']), hex_number(edit['starts_with']))
@@ -328,7 +328,7 @@ def generate_header(profile, playcover_plugin=False):
                  for prefix, group in (('Game', addresses), ('GameField', bridge['fields']))
                  for name, value in sorted(group.items())]
     if playcover_plugin:
-        from plugins.zzz.generate import generate_bindings
+        from .zzz_plugin import generate_bindings
         require(profile['id'] == DEFAULT_PROFILE, 'The standalone plugin requires the regular ZZZ profile')
         lines.extend(generate_bindings(constants))
     else:
@@ -363,7 +363,7 @@ if __name__ == '__main__':
         output = Path(sys.argv[2])
         output.write_text(generate_header(profile, plugin))
         if plugin:
-            from plugins.zzz.generate import write_contract
+            from .zzz_plugin import write_contract
             write_contract(ROOT / 'signatures' / (profile['bundle_id'] + '.json'), output)
     except (RuntimeError, OSError, IndexError) as error:
         raise SystemExit(f'Could not prepare the profile settings: {error}')

@@ -6,10 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import manager
-import patch as installer
-import profiles
-import test_patch as fixtures
+import fixtures
+from patcher import backups, cli, installer, manager, profiles, recovery
 
 
 class ManagerTests(unittest.TestCase):
@@ -18,14 +16,14 @@ class ManagerTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.profile = profiles.load_profile('zzz')
-        self.app, _ = fixtures.PatchTests().fake_app(self.root, self.profile)
+        self.app, _ = fixtures.fake_app(self.root, self.profile)
         self.profile["patches"][0].update(name="fixture", reason="Test file")
         directory = self.root / 'profiles'
         directory.mkdir()
         test = dict(self.profile, id=self.profile['id'] + '-test', test_only=True)
         for profile in (self.profile, test):
             (directory / (profile['id'] + '.json')).write_text(json.dumps(profile))
-        for module, name in ((profiles, 'ROOT'), (installer, 'ROOT'), (installer, 'PLAYCOVER_APPS')):
+        for module, name in ((profiles, 'ROOT'), (recovery, 'ROOT'), (installer, 'PLAYCOVER_APPS')):
             override = patch.object(module, name, self.root)
             override.start()
             self.addCleanup(override.stop)
@@ -48,7 +46,7 @@ class ManagerTests(unittest.TestCase):
     def test_unknown_version_and_test_only(self):
         (self.root / 'profiles' / (self.profile['id'] + '.json')).unlink()
         self.assertEqual([p['test'] for p in self.game()['profiles']], [True])
-        info = installer.read_app_info(self.app)
+        info = recovery.read_app_info(self.app)
         info['CFBundleShortVersionString'] = '99'
         (self.app / 'Info.plist').write_bytes(plistlib.dumps(info))
         self.assertEqual(self.game()['status'], 'unsupported')
@@ -63,14 +61,14 @@ class ManagerTests(unittest.TestCase):
         for action in ('install', 'update'):
             with patch('sys.argv', ['patch.py', action, '--app', str(self.app)]), \
                     self.assertRaisesRegex(RuntimeError, 'Custom Plugins'):
-                installer.main()
+                cli.main()
 
     def test_lifecycle_and_local_update_detection(self):
         with patch.object(installer, 'closed'), patch.object(installer, 'build'), \
                 patch.object(installer, 'run'), patch.object(installer, 'clone_app', side_effect=shutil.copytree):
             def run(action):
                 with patch('sys.argv', ['patch.py', action, '--app', str(self.app), '--profile', self.profile['id']]):
-                    installer.main()
+                    cli.main()
 
             run('install')
             game = self.game()
@@ -78,9 +76,9 @@ class ManagerTests(unittest.TestCase):
             self.assertEqual(game['update'], 'current')
             self.assertEqual(len(game['profiles']), 1)
             local = Path(game['profiles'][0]['backup'])
-            state = installer.read_state(local / 'state.json')
+            state = recovery.read_state(local / 'state.json')
             state.pop('revision')
-            installer.save_state(state, local)
+            recovery.save_state(state, local)
             self.assertEqual(self.game()['update'], 'unknown')
             run('update')
             with patch.object(installer, 'patch_revision', return_value='new revision'):
@@ -94,7 +92,7 @@ class ManagerTests(unittest.TestCase):
         profile = dict(self.profile, luau_discovery=True)
         pack = self.root / ('a' * 32 + '.bytes')
         pack.write_bytes(b'patched')
-        record = {'patched': installer.digest(pack)}
+        record = {'patched': backups.digest(pack)}
         state = {'revision': installer.patch_revision(profile)}
         with patch.object(manager.luau, 'directory', return_value=self.root), \
                 patch.object(manager.luau, 'panel_entry', return_value=(pack.name,)), \

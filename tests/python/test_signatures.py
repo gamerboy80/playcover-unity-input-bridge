@@ -8,40 +8,12 @@ import subprocess
 import tempfile
 import unittest
 
-from profiles import ROOT, load_profile
-from signatures import (EndfieldMetadata, HsrMethods, Image, Metadata, cached_callback_slot,
-                        callback_slot, decode, resolve_functions, resolve_profile, rule_bytes, scan,
-                        static_load_offsets, typed_static_chains, typed_static_value, unique,
-                        verify_function)
-
-
-def uleb(value):
-    result = bytearray()
-    while value >= 128:
-        result.append((value & 127) | 128)
-        value >>= 7
-    result.append(value)
-    return result
-
-
-def fixture_image(field=0x154):
-    data = bytearray(8192)
-    struct.pack_into('<6I', data, 0, 0xfeedfacf, 0x100000c, 0, 6, 3, 240)
-    struct.pack_into('<II16s4Q4I', data, 32, 0x19, 152, b'__TEXT',
-                     0x10000000, 4096, 0, 4096, 7, 5, 1, 0)
-    struct.pack_into('<16s16sQQI', data, 104, b'__text', b'__TEXT', 0x10000200, 256, 512)
-    struct.pack_into('<II16s4Q4I', data, 184, 0x19, 72, b'__DATA',
-                     0x20000000, 8192, 4096, 4096, 3, 3, 0, 0)
-    deltas = uleb(512) + uleb(32) + uleb(32) + uleb(64) + b'\0'
-    struct.pack_into('<4I', data, 256, 0x26, 16, 0x1800, len(deltas))
-    data[0x1800:0x1800 + len(deltas)] = deltas
-    struct.pack_into('<II', data, 0x220, 0xb9400000 | (field // 4) << 10, 0xd65f03c0)
-    struct.pack_into('<II', data, 0x240, 0x52800020, 0xd65f03c0)
-    data[0x800:0x80a] = b'\0Test.dll\0'
-    struct.pack_into('<Q', data, 0x1100, 0x10000801)
-    struct.pack_into('<Q', data, 0x1100 - 24, 0x20000200)
-    struct.pack_into('<QQ', data, 0x1200 + 16, 0x10000220, 0x10000240)
-    return data
+from fixtures import fixture_image, uleb
+from patcher.profiles import ROOT, load_profile
+from patcher.signatures import (EndfieldMetadata, HsrMethods, Image, Metadata, cached_callback_slot,
+                                callback_slot, decode, resolve_functions, resolve_profile, rule_bytes, scan,
+                                static_load_offsets, typed_static_chains, typed_static_value, unique,
+                                verify_function)
 
 
 def fixture_metadata(shuffled=False, reordered_strings=False):

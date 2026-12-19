@@ -79,15 +79,15 @@ enum Action: String, Identifiable {
 }
 
 // Run the same checkout that owns the backups. Pass paths as arguments, never shell text.
-private func run(_ script: String, _ arguments: [String]) async throws -> String {
+private func run(_ arguments: [String]) async throws -> String {
     let root = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-    guard FileManager.default.fileExists(atPath: root.appendingPathComponent(script).path) else {
+    guard FileManager.default.fileExists(atPath: root.appendingPathComponent("patch.py").path) else {
         throw ManagerError("Keep Patch Manager.app inside this project's build folder.")
     }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
     process.currentDirectoryURL = root
-    process.arguments = ["-u", script] + arguments
+    process.arguments = ["-u"] + arguments
     process.standardInput = FileHandle.nullDevice
     let pipe = Pipe()
     process.standardOutput = pipe
@@ -141,7 +141,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate {
     private func scan(select path: String?) async {
         defer { busy = nil }
         do {
-            let output = try await run("manager.py", Array(extra))
+            let output = try await run(["-m", "patcher.manager"] + Array(extra))
             games = try JSONDecoder().decode([Game].self, from: Data(output.utf8))
             selection = games.contains(where: { $0.id == path }) ? path : games.first?.id
         } catch {
@@ -160,7 +160,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate {
             do {
                 var args = [action.rawValue, "--app", game.path]
                 if let profile { args += ["--profile", profile.id] }
-                let output = try await run("patch.py", args)
+                let output = try await run(["patch.py"] + args)
                 log += output
                 result = output.contains("Profile switch cancelled") ? "Profile switch cancelled" : "\(action.title) completed"
             } catch {

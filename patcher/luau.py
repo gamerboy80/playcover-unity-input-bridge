@@ -4,8 +4,8 @@ from pathlib import Path
 import re
 import shutil
 
-from profiles import require, validate_luau
-from luau_resolver import menu_edits, panel_entry
+from .profiles import require, validate_luau
+from .luau_resolver import menu_edits, panel_entry
 
 
 def directory(app, profile, scope):

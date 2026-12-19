@@ -1,4 +1,4 @@
-#include "../src/host/TextInput.h"
+#include "../../src/host/TextInput.h"
 #include <assert.h>
 
 @interface FocusView : UIView

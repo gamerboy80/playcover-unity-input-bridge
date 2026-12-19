@@ -1,4 +1,4 @@
-// Runtime implementation of the regular ZZZ contract in signatures.py.
+// Runtime implementation of the regular ZZZ contract in patcher/signatures/.
 #import "ZZZResolver.h"
 #include "ZZZContract.h"
 #include <mach-o/loader.h>

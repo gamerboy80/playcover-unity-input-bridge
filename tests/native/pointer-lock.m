@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 #include <assert.h>
-#include "../src/unity/PointerLock.h"
+#include "../../src/unity/PointerLock.h"
 
 @interface NSObject (TestPointerBlocker)
 - (BOOL)hook_prefersPointerLocked;

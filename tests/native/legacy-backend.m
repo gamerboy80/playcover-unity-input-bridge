@@ -2,9 +2,9 @@
 #include <assert.h>
 #include <stdio.h>
 static FILE *output;
-#include "../src/unity/InputState.h"
-#include "../src/unity/KeyMap.h"
-#include "../src/host/Scroll.h"
+#include "../../src/unity/InputState.h"
+#include "../../src/unity/KeyMap.h"
+#include "../../src/host/Scroll.h"
 static uintptr_t slide;
 static uint8_t keys[14];
 static MouseState mouseState;
@@ -49,7 +49,7 @@ static void *resolveICall(const char *name) {
 #define GameMouseButtonUpSlot ((uintptr_t)&slots[4])
 #define GameAxisSlot ((uintptr_t)&slots[5])
 #define GameAxisRawSlot ((uintptr_t)&slots[6])
-#include "../src/unity/LegacyBackend.h"
+#include "../../src/unity/LegacyBackend.h"
 int main(void) {
     assert(!initializeLegacy());
     assert(resolverCalls==0 && !slots[0]);

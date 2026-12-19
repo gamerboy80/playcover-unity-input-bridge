@@ -1,10 +1,10 @@
 #import <AppKit/AppKit.h>
 #include <assert.h>
-#include "../src/unity/InputState.h"
-#include "../src/unity/KeyMap.h"
-#include "../src/host/Scroll.h"
-#include "../src/host/Capture.h"
-#include "../src/host/EventRouting.h"
+#include "../../src/unity/InputState.h"
+#include "../../src/unity/KeyMap.h"
+#include "../../src/host/Scroll.h"
+#include "../../src/host/Capture.h"
+#include "../../src/host/EventRouting.h"
 
 // Fake host and backend boundaries; EventHandler.h is the production handler.
 @interface BridgeHostEvent : NSObject
@@ -60,7 +60,7 @@ static void dispatchNativeWheelToWindow(id event, id window) {
     assert(![event hasPreciseScrollingDeltas]);
     nativeDispatches++;
 }
-#include "../src/unity/EventHandler.h"
+#include "../../src/unity/EventHandler.h"
 
 int main(void) {
     @autoreleasepool {

@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
-#include "../src/host/NativeWheel.h"
-#include "../src/host/Capture.h"
-#include "../src/host/EventRouting.h"
+#include "../../src/host/NativeWheel.h"
+#include "../../src/host/Capture.h"
+#include "../../src/host/EventRouting.h"
 #include <assert.h>
 
 @interface WheelTestView : NSView
